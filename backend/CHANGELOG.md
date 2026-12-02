@@ -2,6 +2,12 @@
 
 All notable changes, newest first. Format after [Keep a Changelog](https://keepachangelog.com), versions follow [SemVer](https://semver.org).
 
+## [0.9.10] - 2026-12-02
+
+Usernames are no longer case-sensitive: "Philipp", "philipp" and "PHILIPP" sign in to the same account, and a new account or rename is refused when the name exists in another spelling.
+
+`manage.py check_username_collisions` lists existing accounts that differ only in letter case; it changes nothing and never merges accounts.
+
 ## [0.9.9] - 2026-11-15
 
 ### Fixed

@@ -2767,3 +2767,59 @@ def test_xff_header_from_the_client_is_never_trusted_for_the_login_lock(db):
                       HTTP_X_REAL_IP="198.51.100.50", HTTP_X_FORWARDED_FOR=f"10.0.0.{i}").status_code == 400
     assert c.post("/api/auth/login", {"username": "spoof-new", "password": "x"}, format="json",
                   HTTP_X_REAL_IP="198.51.100.50", HTTP_X_FORWARDED_FOR="10.0.0.99").status_code == 429
+
+
+# --- case-insensitive usernames (0.9.10) ---
+@pytest.mark.django_db
+def test_login_username_case_insensitive():
+    User.objects.create_user("Philipp", password="pw-Strong-1!")
+    c = APIClient()
+    for n in ("Philipp", "philipp", "PHILIPP", " philipp "):
+        r = APIClient().post("/api/auth/login", {"username": n, "password": "pw-Strong-1!"}, format="json")
+        assert r.status_code == 200, n
+        assert r.json()["username"] == "Philipp"
+    assert c.post("/api/auth/login", {"username": "philipp", "password": "wrong"}, format="json").status_code == 400
+    assert c.post("/api/auth/login", {"username": "nobody", "password": "x"}, format="json").status_code == 400
+
+
+@pytest.mark.django_db
+def test_new_account_refused_when_other_spelling_exists():
+    from django.core.exceptions import ValidationError
+    User.objects.create_user("Anna", password="x")
+    with pytest.raises(ValidationError):
+        User.objects.create_user("anna", password="x")
+    b = User.objects.create_user("Berta", password="x")
+    b.username = "ANNA"
+    with pytest.raises(ValidationError):
+        b.save()
+    b.username = "BERTA"  # only case changed on itself is fine
+    b.save()
+    admin = User.objects.create_superuser("Root", "", "pw")
+    r = APIClient()
+    r.force_authenticate(admin)
+    resp = r.post("/api/admin/users", {"username": "aNNa", "password": "Sehr-Lang-Pw-1!"}, format="json")
+    assert resp.status_code == 400
+
+
+@pytest.mark.django_db
+def test_legacy_collision_needs_exact_spelling_and_command_reports():
+    from io import StringIO
+    from django.core.management import call_command
+    from django.db.models.signals import pre_save
+    from core import auth_backend
+    pre_save.disconnect(dispatch_uid="findus_username_ci", sender=User)
+    try:
+        User.objects.create_user("Tom", password="pw1")
+        User.objects.create_user("tom", password="pw2")
+    finally:
+        auth_backend.connect()
+    assert APIClient().post("/api/auth/login", {"username": "TOM", "password": "pw1"}, format="json").status_code == 400
+    assert APIClient().post("/api/auth/login", {"username": "tom", "password": "pw2"}, format="json").status_code == 200
+    out = StringIO()
+    with pytest.raises(SystemExit):
+        call_command("check_username_collisions", stdout=out)
+    assert "Collision" in out.getvalue() and "'Tom'" in out.getvalue() and "'tom'" in out.getvalue()
+    User.objects.filter(username="tom").update(username="tom2")
+    out = StringIO()
+    call_command("check_username_collisions", stdout=out)
+    assert "No username collisions" in out.getvalue()
