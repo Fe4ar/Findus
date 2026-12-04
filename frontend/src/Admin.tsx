@@ -483,7 +483,7 @@ function Trash() {
 // --- Protokoll ---------------------------------------------------------------------------------------------
 
 interface AuditData { can_clear?: boolean; total: number; page: number; size: number; teams: { id: number; name: string }[]; actions: string[]; items: { id: number; at: string; username: string; action: string; node: string | null; title: string; team: string | null; details: object; ip: string | null }[] }
-const ACTION_LABEL: Record<string, string> = { create: "angelegt", update: "geändert", delete: "gelöscht", move: "verschoben", restore: "wiederhergestellt", publish: "Status", permissions: "Rechte", login: "Anmeldung", login_failed: "Anmeldung fehlgeschlagen", logout: "Abmeldung", login_locked: "Anmeldung gesperrt", team: "Team", user: "Benutzer", audit: "Protokoll" };
+const ACTION_LABEL: Record<string, string> = { create: "angelegt", update: "geändert", delete: "gelöscht", move: "verschoben", restore: "wiederhergestellt", publish: "Status", permissions: "Rechte", login: "Anmeldung", login_failed: "Anmeldung fehlgeschlagen", logout: "Abmeldung", login_locked: "Anmeldung gesperrt", team: "Team", user: "Benutzer", audit: "Protokoll", password: "Passwort" };
 
 function Audit() {
   const [f, setF] = useState({ team: "", user: "", action: "", from: "", to: "", q: "" });

@@ -602,7 +602,7 @@ def test_audit_log(admin, db, client):
     APIClient().post("/api/auth/login", {"username": "chef", "password": "falsch"}, format="json",
                      HTTP_X_REAL_IP="198.51.100.20", HTTP_X_FORWARDED_FOR="203.0.113.1")  # only Caddy's X-Real-IP is trusted, not a client's own X-Forwarded-For
     APIClient().post("/api/auth/login", {"username": "chef", "password": "x-test-pass-1"}, format="json")
-    log = list(AuditLog.objects.order_by("id").values_list("action", "node_title", "username"))
+    log = list(AuditLog.objects.exclude(action="password").order_by("id").values_list("action", "node_title", "username"))
     assert [a for a, _, _ in log] == ["create", "create", "update", "create", "move", "permissions", "delete",
                                       "login_failed", "login"]
     assert log[2][1] == "B" and log[-1][2] == "chef"
@@ -2040,7 +2040,7 @@ def test_start_admin_created_once_and_must_change_the_password(db):
     r = pw()
     assert r.status_code == 200 and r.json()["must_change_password"] is False
     assert c.get("/api/tree").status_code == 200  # same session, now free
-    assert AuditLog.objects.filter(action="user", details__what="Passwort geändert").count() == 1
+    assert AuditLog.objects.filter(action="password", details__art="erzwungen", username="admin").count() == 1
     # The default password works only once: afterwards it is gone, the new one logs in.
     assert APIClient().post("/api/auth/login", {"username": "admin", "password": "admin1234!"}, format="json").status_code == 400
     assert APIClient().post("/api/auth/login", {"username": "admin", "password": "Sehr-Neues-Passwort-7"}, format="json").json()["must_change_password"] is False
@@ -2823,3 +2823,64 @@ def test_legacy_collision_needs_exact_spelling_and_command_reports():
     out = StringIO()
     call_command("check_username_collisions", stdout=out)
     assert "No username collisions" in out.getvalue()
+
+
+# --- password audit (0.9.11) ---
+def _pw_entries():
+    from .models import AuditLog
+    return list(AuditLog.objects.filter(action="password").order_by("id"))
+
+
+@pytest.mark.django_db
+def test_password_audit_self_forced_failed_and_no_secret():
+    from .models import UserSettings
+    u = User.objects.create_user("pwu", password="Alt-Passwort-1!")
+    assert _pw_entries() == [] or _pw_entries()[0].details["art"] == "cli"  # creation through the ORM counts as System/CLI
+    from .models import AuditLog
+    AuditLog.objects.all().delete()
+    c = APIClient(); c.force_authenticate(u)
+    r = c.post("/api/auth/password", {"old": "falsch", "new": "Neu-Passwort-2!", "new2": "Neu-Passwort-2!"}, format="json")
+    assert r.status_code == 400
+    r = c.post("/api/auth/password", {"old": "Alt-Passwort-1!", "new": "Neu-Passwort-2!", "new2": "Neu-Passwort-2!"}, format="json")
+    assert r.status_code == 200
+    UserSettings.objects.update_or_create(user=u, defaults={"must_change_password": True})
+    r = c.post("/api/auth/password", {"old": "Neu-Passwort-2!", "new": "Dritt-Passwort-3!", "new2": "Dritt-Passwort-3!"}, format="json")
+    assert r.status_code == 200
+    e = _pw_entries()
+    assert [(x.details["art"], x.username, x.details["ziel"]) for x in e] == [("fehlversuch", "pwu", "pwu"), ("selbst", "pwu", "pwu"), ("erzwungen", "pwu", "pwu")]
+    blob = " ".join(str(x.details) + x.username for x in e)
+    for secret in ("falsch", "Alt-Passwort", "Neu-Passwort", "Dritt-Passwort", "pbkdf2"):
+        assert secret not in blob
+
+
+@pytest.mark.django_db
+def test_password_audit_admin_set_and_cli_and_login_upgrade_silent():
+    from io import StringIO
+    from django.core.management import call_command
+    from .models import AuditLog
+    admin = User.objects.create_superuser("Root", "", "pw")
+    target = User.objects.create_user("zed", password="Start-Passwort-1!")
+    AuditLog.objects.all().delete()
+    c = APIClient(); c.force_authenticate(admin)
+    assert c.patch(f"/api/admin/users/{target.pk}", {"password": "Von-Admin-Pw-4!"}, format="json").status_code == 200
+    assert c.patch(f"/api/admin/users/{target.pk}", {"first_name": "Zed"}, format="json").status_code == 200  # no password, no entry
+    e = _pw_entries()
+    assert [(x.details["art"], x.username, x.details["ziel"]) for x in e] == [("admin", "Root", "zed")]
+    # login (incl. Django's silent hash upgrade) is not a password event
+    assert APIClient().post("/api/auth/login", {"username": "zed", "password": "Von-Admin-Pw-4!"}, format="json").status_code == 200
+    assert len(_pw_entries()) == 1
+    # command line
+    t = User.objects.get(pk=target.pk)
+    t.set_password("Cli-Passwort-5!")
+    t.save()
+    last = _pw_entries()[-1]
+    assert (last.details["art"], last.username, last.user_id, last.details["ziel"]) == ("cli", "System/CLI", None, "zed")
+    # unrelated save does not log
+    t.first_name = "Z"; t.save()
+    assert len(_pw_entries()) == 2
+    # visible through the admin audit API only for admins
+    r = c.get("/api/audit?action=password")
+    assert r.status_code == 200 and r.json()["total"] == 2
+    plain = User.objects.create_user("plain", password="x-Plain-pw-9!")
+    p = APIClient(); p.force_authenticate(plain)
+    assert p.get("/api/audit?action=password").status_code == 403 or p.get("/api/audit?action=password").json()["total"] == 0

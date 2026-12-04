@@ -130,8 +130,9 @@ def users(request):
         password = generate_password() if generate else str(d.get("password") or "")
         if len(password) < 8:
             raise ValidationError({"password": "Mindestens 8 Zeichen."})
-        u = User.objects.create_user(name, email=str(d.get("email") or ""), password=password,
-                                     first_name=str(d.get("first_name") or "")[:150], last_name=str(d.get("last_name") or "")[:150])
+        with audit.manual_password_log():
+            u = User.objects.create_user(name, email=str(d.get("email") or ""), password=password,
+                                         first_name=str(d.get("first_name") or "")[:150], last_name=str(d.get("last_name") or "")[:150])
         force = bool(d.get("must_change_password", generate))  # a generated password is meant to be replaced by default
         if force:
             UserSettings.objects.update_or_create(user=u, defaults={"must_change_password": True})
@@ -178,12 +179,16 @@ def user_edit(request, user_id):
             raise ValidationError({"is_active": "Das eigene Konto kann nicht gesperrt werden."})
         u.is_active = bool(d["is_active"])
         changed["is_active"] = u.is_active
+    pw_set = False
     if d.get("password"):
         if len(str(d["password"])) < 8:
             raise ValidationError({"password": "Mindestens 8 Zeichen."})
         u.set_password(d["password"])
-        changed["password"] = "geändert"
-    u.save()
+        pw_set = True
+    with audit.manual_password_log():
+        u.save()
+    if pw_set:
+        audit.password_event(request, u, "admin")
     if "must_change_password" in d:  # only the flag; the password itself stays untouched
         UserSettings.objects.update_or_create(user=u, defaults={"must_change_password": bool(d["must_change_password"])})
         changed["wechsel_pflicht"] = bool(d["must_change_password"])
@@ -195,7 +200,8 @@ def user_edit(request, user_id):
         wanted = list(Group.objects.filter(pk__in=d["groups"]).exclude(name__startswith="Team "))
         u.groups.set(keep + wanted)
         changed["groups"] = [g.name for g in wanted]
-    audit.log(request, "user", username=u.username, **changed)
+    if changed:
+        audit.log(request, "user", username=u.username, **changed)
     u = User.objects.prefetch_related("groups", "team_memberships__team").select_related("findus_settings").get(pk=u.pk)
     return Response(user_data(u))
 

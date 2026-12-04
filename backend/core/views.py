@@ -252,6 +252,7 @@ def auth_password(request):
     old, new, again = (str(request.data.get(k) or "") for k in ("old", "new", "new2"))
     if not user.check_password(old):
         throttle.record_failure(ks)
+        audit.password_event(request, user, "fehlversuch")
         raise ValidationError({"old": "Das bisherige Passwort stimmt nicht."})
     if new != again:
         raise ValidationError({"new2": "Die beiden neuen Passwörter sind verschieden."})
@@ -261,12 +262,14 @@ def auth_password(request):
         validate_password(new, user)
     except DjangoValidationError as e:
         raise ValidationError({"new": list(e.messages)})
+    forced = UserSettings.objects.filter(user=user, must_change_password=True).exists()
     user.set_password(new)
-    user.save(update_fields=["password"])
+    with audit.manual_password_log():
+        user.save(update_fields=["password"])
+    audit.password_event(request, user, "erzwungen" if forced else "selbst")
     UserSettings.objects.filter(user=user).update(must_change_password=False)
     throttle.record_success(ks)
     update_session_auth_hash(request, user)  # this session stays signed in, other sessions of the account end
-    audit.log(request, "user", username=user.get_username(), what="Passwort geändert")
     from django.contrib.auth import get_user_model
     return Response(me_data(get_user_model().objects.get(pk=user.pk)))
 

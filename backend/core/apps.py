@@ -8,3 +8,5 @@ class CoreConfig(AppConfig):
     def ready(self):
         from . import auth_backend
         auth_backend.connect()
+        from . import audit
+        audit.connect_password_signals()

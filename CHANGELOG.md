@@ -2,6 +2,10 @@
 
 All notable changes, newest first. Format after [Keep a Changelog](https://keepachangelog.com), versions follow [SemVer](https://semver.org).
 
+## [0.9.11] - 2026-12-04
+
+Password changes are now recorded in the audit log: that it happened, for which account, by whom and from which address, never the password or its hash. Kinds: own change, forced change after the first login, set by an admin, failed attempt (wrong old password) and command line (shown as System/CLI).
+
 ## [0.9.10] - 2026-12-02
 
 Usernames are no longer case-sensitive: "Philipp", "philipp" and "PHILIPP" sign in to the same account, and a new account or rename is refused when the name exists in another spelling.
