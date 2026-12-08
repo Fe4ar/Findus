@@ -200,68 +200,6 @@ def test_services_dashboard(client, monkeypatch):
     assert not any(k in str(items).lower() for k in ("password", "passwort", "token"))
 
 
-def test_testkarte_migrated(client):
-    from .models import Node
-    node = Node.objects.get(space="karte", kind="map", title="Testkarte")
-    content = node.revisions.first().content
-    ids = {e["id"] for e in content["elements"]}
-    assert content["testdaten"] is True
-    links = [e for e in content["elements"] if e["type"] == "link"]
-    assert links and all(e["from"] in ids and e["to"] in ids for e in links)
-    rack = next(e for e in content["elements"] if e["type"] == "rack")
-    for e in content["elements"]:
-        if e.get("rack"):
-            assert 1 <= e["rack"]["u"] and e["rack"]["u"] + e["rack"]["h"] - 1 <= rack["units"], e
-
-
-def test_maps_tree_is_separate(client):
-    folder = client.post("/api/nodes", {"kind": "folder", "title": "Keller", "space": "karte"}, format="json").json()
-    m = create(client, "map", "Rack Keller", folder["id"])
-    area = create(client, "area", "IT")
-    assert "Keller" not in [n["title"] for n in client.get("/api/tree").json()]
-    assert "Keller" in [n["title"] for n in client.get("/api/tree?space=karte").json()]
-    assert client.post("/api/nodes", {"kind": "page", "title": "x", "parent": folder["id"]}, format="json").status_code == 201  # pages live in the network tree too (0.9.7)
-    assert client.post("/api/nodes", {"kind": "file", "title": "x", "parent": folder["id"]}, format="json").status_code == 400
-    assert client.post("/api/nodes", {"kind": "map", "title": "x", "parent": area}, format="json").status_code == 400
-    assert client.patch(f"/api/nodes/{m}", {"parent": area}, format="json").status_code == 400
-    assert client.patch(f"/api/nodes/{m}", {"parent": None}, format="json").status_code == 200  # top level is fine
-    up = SimpleUploadedFile("a.txt", b"x")
-    assert client.post("/api/files", {"parent": folder["id"], "file": up}).status_code == 400
-
-
-def test_map_save_history_and_status(client, monkeypatch):
-    from . import services
-    folder = client.post("/api/nodes", {"kind": "folder", "title": "F", "space": "karte"}, format="json").json()
-    m = create(client, "map", "Karte", folder["id"])
-    assert client.put(f"/api/pages/{m}/content", {"content": {}, "base_version": 1}, format="json").status_code == 400
-    elements = [{"id": "a", "type": "device", "check": "tcp://10.0.0.1:22"},
-                {"id": "b", "type": "device", "check": "tcp://10.0.0.2"},  # no port: ignored, not a server error
-                {"id": "c", "type": "text", "text": "Hallo"}]
-    r = client.put(f"/api/pages/{m}/content", {"content": {"elements": elements}, "base_version": 1}, format="json")
-    assert r.status_code == 200 and r.json()["version"] == 2 and r.json()["content"]["elements"] == elements
-    client.put(f"/api/pages/{m}/content", {"content": {"elements": []}, "base_version": 2}, format="json")
-    revs = client.get(f"/api/nodes/{m}/history").json()
-    assert len(revs) == 2
-    restored = client.post(f"/api/nodes/{m}/history/{revs[1]['id']}/restore").json()
-    assert restored["content"]["elements"] == elements
-    monkeypatch.setattr(services, "is_up", lambda url: url == "tcp://10.0.0.1:22")
-    services._cache.clear()
-    assert APIClient().get(f"/api/maps/{m}/status").status_code == 404
-    assert client.get(f"/api/maps/{m}/status").json() == {"a": True}
-    assert client.get(f"/api/maps/{folder['id']}/status").status_code == 404
-
-
-def test_from_karte_json():
-    from .maps import from_karte_json
-    content = from_karte_json({"rack": {"name": "R", "units": 4}, "devices": [
-        {"id": "sw", "name": "Switch X", "rack": {"u": 4, "h": 1}},
-        {"id": "pc", "name": "PC", "check": "http://pc", "uplink": "sw", "port": "Port 1"}]})
-    by_id = {e["id"]: e for e in content["elements"]}
-    assert by_id["sw"]["type"] == "switch" and by_id["sw"]["rack"] == {"id": "rack", "u": 4, "h": 1}
-    assert by_id["pc"]["type"] == "device" and "rack" not in by_id["pc"]
-    assert by_id["link-pc"] == {"id": "link-pc", "type": "link", "from": "pc", "to": "sw", "label": "Port 1", "color": ""}
-
-
 def test_tcp_check_and_shared_cache(monkeypatch):
     import socket
     from . import services
@@ -271,21 +209,6 @@ def test_tcp_check_and_shared_cache(monkeypatch):
     assert services.check_all(["tcp://10.0.0.1:22"]) == {"tcp://10.0.0.1:22": True}
     services.check_all(["tcp://10.0.0.1:22", "tcp://10.0.0.1:22"])
     assert calls == [("10.0.0.1", 22)]  # second call served from cache
-
-
-def test_map_page_links(client):
-    area = create(client, "area", "Handbücher")
-    page = create(client, "page", "Proxmox", area)
-    pages = client.get("/api/pages").json()
-    assert {"id": page, "title": "Proxmox", "path": "Handbücher"} in pages
-    assert APIClient().get("/api/pages").status_code == 404
-    folder = client.post("/api/nodes", {"kind": "folder", "title": "F", "space": "karte"}, format="json").json()
-    m = create(client, "map", "Rack", folder["id"])
-    elements = [{"id": "pve", "type": "device", "name": "PVE1", "page": page}, {"id": "x", "type": "device", "name": "X"}]
-    client.put(f"/api/pages/{m}/content", {"content": {"elements": elements}, "base_version": 1}, format="json")
-    assert client.get(f"/api/nodes/{page}/maps").json() == [{"id": m, "kind": "map", "title": "Rack", "elements": [{"id": "pve", "name": "PVE1"}]}]
-    client.delete(f"/api/nodes/{m}")
-    assert client.get(f"/api/nodes/{page}/maps").json() == []
 
 
 def _zip(parts):
@@ -362,40 +285,6 @@ def test_new_file_version_replaces_search_text(client):
     client.post(f"/api/files/{node}/versions", {"file": SimpleUploadedFile("a.txt", b"Teekocher")}, format="multipart")
     assert client.get("/api/search", {"q": "kaffeemaschine"}).json() == []
     assert len(client.get("/api/search", {"q": "teekocher"}).json()) == 1
-
-
-def test_search_finds_map_elements(client):
-    folder = client.post("/api/nodes", {"kind": "folder", "title": "F", "space": "karte"}, format="json").json()
-    m = create(client, "map", "Rack", folder["id"])
-    elements = [{"id": "sw", "type": "device", "name": "Zyxelschalter", "ip": "10.99.1.7"}, {"id": "c", "type": "cable"}]
-    client.put(f"/api/pages/{m}/content", {"content": {"elements": elements}, "base_version": 1}, format="json")
-    hits = client.get("/api/search", {"q": "10.99.1.7"}).json()
-    assert [(h["id"], h["kind"]) for h in hits] == [(m, "map")]
-    rev = client.get(f"/api/nodes/{m}/history").json()[0]["id"]
-    assert client.post(f"/api/nodes/{m}/history/{rev}/restore").status_code == 200
-    assert len(client.get("/api/search", {"q": "zyxel"}).json()) == 1
-
-
-def test_network_links_to_drawio(client):
-    area = create(client, "area", "Handbücher")
-    plan = upload(client, area, "Smart Home.drawio", b"<mxfile/>", "application/xml")["id"]
-    other = upload(client, area, "notiz.txt", b"x", "text/plain")["id"]
-    page = create(client, "page", "Smart Home", area)
-    client.put(f"/api/pages/{page}/content", {"html": f'<div data-drawio="{plan}"></div>', "base_version": 1}, format="json")
-    folder = client.post("/api/nodes", {"kind": "folder", "title": "Netzpläne", "space": "karte"}, format="json").json()
-    bad = client.post("/api/nodes", {"kind": "link", "parent": folder["id"], "target": other}, format="json")
-    assert bad.status_code == 400
-    assert client.post("/api/nodes", {"kind": "link", "parent": folder["id"], "target": "nope"}, format="json").status_code == 400
-    r = client.post("/api/nodes", {"kind": "link", "parent": folder["id"], "target": plan}, format="json")
-    assert r.status_code == 201 and r.json()["title"] == "Smart Home" and r.json()["target"] == plan
-    link = r.json()["id"]
-    assert client.post("/api/nodes", {"kind": "link", "parent": area, "target": plan}, format="json").status_code == 400
-    expected = [{"id": link, "kind": "link", "title": "Smart Home", "elements": []}]
-    assert client.get(f"/api/nodes/{page}/maps").json() == expected  # via the embedded diagram
-    assert client.get(f"/api/nodes/{plan}/maps").json() == expected  # the file itself
-    client.delete(f"/api/nodes/{link}")
-    assert client.get(f"/api/nodes/{plan}").status_code == 200  # deleting the shortcut keeps the plan
-    assert client.get(f"/api/nodes/{page}/maps").json() == []
 
 
 def test_onlyoffice_callback_via_alias_and_office_path(client, settings, monkeypatch):
@@ -620,32 +509,16 @@ def test_theme_setting_per_user(client, db):
     assert APIClient().put("/api/auth/settings", {"theme": "dark"}, format="json").status_code == 403
 
 
-def test_karte_areas(client):
-    # Migration 0007: the seeded test map sits in the area "Heimnetz" now.
-    heim = Node.objects.get(space="karte", kind="area", title="Heimnetz", parent=None)
-    assert Node.objects.get(space="karte", kind="map", title="Testkarte").ancestors()[0] == heim
-    area = client.post("/api/nodes", {"kind": "area", "title": "Büro", "space": "karte"}, format="json").json()
-    assert area["space"] == "karte"
-    folder = create(client, "folder", "Serverraum", area["id"])
-    create(client, "map", "Rack 1", folder)
-    create(client, "map", "Übersicht", area["id"])  # maps directly in an area are fine
-    assert client.post("/api/nodes", {"kind": "area", "title": "x", "parent": folder}, format="json").status_code == 400
-    assert [n["title"] for n in client.get(f"/api/tree?parent={area['id']}").json()] == ["Serverraum", "Übersicht"]
-    assert "Büro" not in [n["title"] for n in client.get("/api/tree").json()]
-    # Only wiki areas can be public.
-    assert client.patch(f"/api/nodes/{area['id']}", {"is_public": True}, format="json").status_code in (400, 403)
-
-
 # --- v0.6: teams, rights per folder, download right, trash, audit ----------------------------------------------
 
 def _team(admin, name, leader, members=(), released=True):
-    """Creates a team; by default an admin also releases Aufgaben and Netzwerk (new teams start without them)."""
+    """Creates a team; by default an admin also releases Aufgaben (new teams start without it)."""
     rows = [{"user": leader.id, "is_leader": True}] + [{"user": u.id, "can_write": w} for u, w in members]
     r = admin.post("/api/teams", {"name": name, "members": rows}, format="json")
     assert r.status_code == 201, r.content
     team = r.json()
     if released:
-        r = admin.patch(f"/api/teams/{team['id']}", {"features": {"tasks": True, "network": True}}, format="json")
+        r = admin.patch(f"/api/teams/{team['id']}", {"features": {"tasks": True}}, format="json")
         assert r.status_code == 200, r.content
         team = r.json()
     return team
@@ -1039,7 +912,7 @@ def test_wopi_without_export_right_and_after_revoke(admin, db):
     assert admin.get(f"/api/files/{node.id}/collabora").status_code == 404  # not configured in tests
 # --- v0.7: functions per team, tasks ----------------------------------------------------------------------------
 
-ALL = ["export", "faq", "network", "tasks", "wiki"]
+ALL = ["export", "faq", "tasks", "wiki"]
 
 
 def _features(admin, team, **flags):
@@ -1052,11 +925,11 @@ def _feats(c):
     return c.get("/api/auth/me").json()["features"]
 
 
-def test_new_team_has_tasks_and_network_off_until_an_admin_releases_them(admin, db):
+def test_new_team_has_tasks_off_until_an_admin_releases_it(admin, db):
     lead, lc = _member("lea")
     mem, mc = _member("max")
     team = _team(admin, "Netz", lead, [(mem, False)], released=False)
-    assert team["features"] == {**dict.fromkeys(ALL, True), "tasks": False, "network": False}
+    assert team["features"] == {**dict.fromkeys(ALL, True), "tasks": False}
     assert _feats(lc) == ["export", "faq", "wiki"] and _feats(mc) == ["export", "faq", "wiki"]
     assert admin.patch(f"/api/teams/{team['id']}", {"features": {"nope": True}}, format="json").status_code == 400
     assert _features(admin, team, tasks=True)["features"]["tasks"] is True
@@ -1069,10 +942,10 @@ def test_only_admins_switch_functions_not_leaders_or_members(admin, db):
     team = _team(admin, "Netz", lead, [(mem, False)], released=False)
     url = f"/api/teams/{team['id']}"
     for c in (lc, mc):
-        for flags in ({"tasks": True}, {"network": True}, {"wiki": False}):
+        for flags in ({"tasks": True}, {"export": False}, {"wiki": False}):
             assert c.patch(url, {"features": flags}, format="json").status_code in (403, 404)
     assert _feats(mc) == ["export", "faq", "wiki"]
-    _features(admin, team, tasks=True, network=True)
+    _features(admin, team, tasks=True)
     assert _feats(mc) == ALL
     assert lc.patch(url, {"features": {"tasks": False}}, format="json").status_code == 403
     assert "tasks" in _feats(mc)
@@ -1080,30 +953,23 @@ def test_only_admins_switch_functions_not_leaders_or_members(admin, db):
     assert "tasks" not in _feats(mc)
 
 
-def test_without_release_tasks_and_network_are_closed_in_the_api(admin, db):
-    """The check sits in the backend: every task and network route answers 403 (or hides the node), admins excepted."""
+def test_without_release_tasks_are_closed_in_the_api(admin, db):
+    """The check sits in the backend: every task route answers 403, admins excepted."""
     lead, lc = _member("lea")
     team = _team(admin, "Netz", lead, released=False)
-    mapfolder = admin.post("/api/nodes", {"kind": "folder", "title": "Netz", "space": "karte"}, format="json").json()["id"]
-    plan = admin.post("/api/nodes", {"kind": "map", "title": "Plan", "parent": mapfolder}, format="json").json()["id"]
-    from .models import NodePermission
-    NodePermission.objects.create(node_id=mapfolder, group=Group.objects.get(pk=team_group(team, "read_group")), can_read=True)
     sec = admin.post("/api/tasks/sections", {"title": "x"}, format="json").json()["id"]
     task = admin.post("/api/tasks", {"title": "t"}, format="json").json()["id"]
     calls = [("get", "/api/tasks"), ("post", "/api/tasks"), ("get", "/api/tasks/people"), ("get", "/api/tasks/sections"),
              ("post", "/api/tasks/sections"), ("patch", f"/api/tasks/sections/{sec}"), ("delete", f"/api/tasks/sections/{sec}"),
              ("post", f"/api/tasks/sections/{sec}/move"), ("post", f"/api/tasks/{task}/move"), ("get", f"/api/tasks/{task}/history"),
              ("patch", f"/api/tasks/{task}"), ("delete", f"/api/tasks/{task}"), ("get", "/api/integrations/todoist"),
-             ("get", "/api/tree?space=karte"), ("post", "/api/nodes"), ("get", "/api/pages"), ("get", f"/api/maps/{plan}/status")]
+             ]
     for method, url in calls:
-        r = getattr(lc, method)(url, {"title": "x", "kind": "folder", "space": "karte"}, format="json")
+        r = getattr(lc, method)(url, {"title": "x"}, format="json")
         assert r.status_code in (403, 404), (method, url, r.status_code)
-    assert lc.get(f"/api/nodes/{plan}").status_code == 404
-    assert lc.get("/api/tree?space=karte").status_code == 403
-    assert admin.get("/api/tasks").status_code == 200 and admin.get("/api/tree?space=karte").status_code == 200
-    _features(admin, team, tasks=True, network=True)
-    assert lc.get("/api/tasks").status_code == 200 and lc.get("/api/tree?space=karte").status_code == 200
-    assert lc.get(f"/api/nodes/{plan}").status_code == 200
+    assert admin.get("/api/tasks").status_code == 200
+    _features(admin, team, tasks=True)
+    assert lc.get("/api/tasks").status_code == 200
 
 
 def test_user_has_union_of_team_features_admin_and_teamless_have_all(admin, db):
@@ -1114,8 +980,8 @@ def test_user_has_union_of_team_features_admin_and_teamless_have_all(admin, db):
     t2 = _team(admin, "Zwei", a, [(b, False)])
     _features(admin, t1, tasks=False, export=False)
     _features(admin, t2, tasks=False, wiki=False)
-    assert _feats(ac) == ["export", "faq", "network", "wiki"]  # Eins offers wiki, Zwei offers export
-    assert _feats(bc) == ["export", "faq", "network"]
+    assert _feats(ac) == ["export", "faq", "wiki"]  # Eins offers wiki, Zwei offers export
+    assert _feats(bc) == ["export", "faq"]
     assert _feats(nc) == ["export", "faq"] and _feats(admin) == ALL  # no team, no rights: only the FAQ
 
 
@@ -1123,15 +989,9 @@ def test_disabled_functions_close_the_matching_parts(admin, db):
     lead, lc = _member("lea")
     team = _team(admin, "Netz", lead)
     page = create(lc, "page", "Intern", team["area"])
-    mapfolder = admin.post("/api/nodes", {"kind": "folder", "title": "Netz", "space": "karte"}, format="json").json()["id"]
-    admin.post("/api/nodes", {"kind": "map", "title": "Plan", "parent": mapfolder}, format="json")
-    from .models import NodePermission
-    NodePermission.objects.create(node_id=mapfolder, group=Group.objects.get(pk=team_group(team, "read_group")), can_read=True)
     assert lc.get(f"/api/nodes/{page}").status_code == 200
-    assert [n["title"] for n in lc.get("/api/tree?space=karte").json()] == ["Netz"]
-    _features(admin, team, wiki=False, network=False, faq=False, export=False)
+    _features(admin, team, wiki=False, faq=False, export=False)
     assert lc.get(f"/api/nodes/{page}").status_code == 404
-    assert lc.get("/api/tree?space=karte").status_code == 403
     assert lc.get("/api/tree").json() == []  # no team area, no public FAQ
     assert lc.get(f"/api/nodes/{page}/export?type=pdf").status_code == 404
     assert admin.get(f"/api/nodes/{page}").status_code == 200
@@ -1328,7 +1188,7 @@ def test_user_without_team_or_rights_only_has_the_faq(admin, db):
     page = create(admin, "page", "Intern", team["area"])
     faq = str(Node.objects.get(title="FAQ für Anwender").id)
     fpage = create(admin, "page", "Frage", faq)
-    mapf = admin.post("/api/nodes", {"kind": "folder", "title": "Plan", "space": "karte"}, format="json").json()["id"]
+    mapf = create(admin, "map", "Karte", team["area"])  # a map is wiki content and follows the Wiki function
     assert pc.get("/api/auth/me").json()["features"] == ["export", "faq"]
     assert pc.get(f"/api/nodes/{fpage}").status_code == 200 and pc.get("/api/faq").status_code == 200  # the FAQ stays readable
     assert pc.get(f"/api/nodes/{page}").status_code == 404 and pc.get(f"/api/nodes/{mapf}").status_code == 404
@@ -1340,7 +1200,7 @@ def test_user_without_team_or_rights_only_has_the_faq(admin, db):
 
 def test_user_with_old_global_rights_keeps_all_functions(db):
     c = _member("ina", "IT-Team")[1]  # no team, but rights from the legacy global group
-    assert c.get("/api/auth/me").json()["features"] == ["export", "faq", "wiki"]  # Aufgaben/Netzwerk need a team's release
+    assert c.get("/api/auth/me").json()["features"] == ["export", "faq", "wiki"]  # Aufgaben needs a team's release
     assert c.post("/api/nodes", {"kind": "area", "title": "Alt"}, format="json").status_code == 201
 
 
@@ -1368,14 +1228,7 @@ def test_functions_are_enforced_by_the_api_not_only_by_the_navigation(admin, db)
     assert lc.post("/api/nodes", {"kind": "area", "title": "Neu"}, format="json").status_code == 403
     assert lc.put(f"/api/pages/{wiki}/content", {"html": "x", "base_version": 1}, format="json").status_code == 404
     assert lc.get("/api/auth/me").json()["can_create_area"] is False
-    # Network off: no maps and no new map folder.
     _features(admin, team, wiki=True)
-    mapf = lc.post("/api/nodes", {"kind": "folder", "title": "Plan", "space": "karte"}, format="json").json()["id"]
-    assert lc.get(f"/api/nodes/{mapf}").status_code == 200
-    _features(admin, team, network=False)
-    assert lc.get(f"/api/nodes/{mapf}").status_code == 404
-    assert lc.post("/api/nodes", {"kind": "folder", "title": "Neu", "space": "karte"}, format="json").status_code == 403
-    assert lc.get("/api/tree?space=karte").status_code == 403
     # Tasks off: 403 everywhere in the tasks API.
     _features(admin, team, tasks=False)
     assert lc.get("/api/tasks").status_code == 403 and lc.get("/api/tasks/people").status_code == 403
@@ -2634,8 +2487,8 @@ def test_explorer_listing_tells_manage_right(admin, db):
     team = _team(admin, "Rechte2", lead, [(mem, True)])
     f = create(lc, "folder", "Ordner", team["area"])
     rows = lambda cl: cl.get(f"/api/tree?parent={team['area']}&details=1").json()
-    assert rows(admin)[0]["can_manage"] is True  # rights are managed by admins (and whoever the permission rows allow), not by team writers
-    assert rows(mc)[0]["can_manage"] is False and rows(mc)[0]["writable"] is True  # a writer can rename but not change rights
+    assert "can_manage" not in rows(admin)[0]  # rights are set in Verwaltung (admins, team leaders), the listing no longer carries the flag
+    assert rows(mc)[0]["writable"] is True
 
 
 def test_receivers_never_delete_but_can_leave_the_share(admin, db):
@@ -2665,30 +2518,6 @@ def test_receivers_never_delete_but_can_leave_the_share(admin, db):
     assert oc.put(f"/api/nodes/{pf}/shares", {"teams": [], "users": [{"user": rec.id, "edit": True}]}, format="json").status_code == 200
     assert rc.delete(f"/api/nodes/{pp}").status_code == 403 and rc.delete(f"/api/nodes/{pf}").status_code == 403
     assert rc.post(f"/api/shares/{pf}/leave").status_code == 200 and rc.get(f"/api/nodes/{pf}").status_code == 404 and oc.get(f"/api/nodes/{pp}").status_code == 200
-
-def test_team_writer_creates_at_the_top_of_the_network_tree(admin, db):
-    lead, lc = _member("nele"); plain, pc = _member("nora")
-    t = _team(admin, "Netz3", lead)
-    assert lc.get("/api/auth/me").json()["can_create_network"] is True and pc.get("/api/auth/me").json()["can_create_network"] is False
-    r = lc.post("/api/nodes", {"kind": "folder", "title": "Heim", "space": "karte"}, format="json")
-    assert r.status_code == 201, r.content
-    assert lc.get("/api/tree?space=karte").json()[0]["title"] == "Heim"  # visible for the team through its groups
-    assert pc.post("/api/nodes", {"kind": "folder", "title": "x", "space": "karte"}, format="json").status_code == 404
-
-
-def test_pages_in_the_network_tree(admin, db):
-    lead, lc = _member("pia2"); plain, pc = _member("paul2")
-    _team(admin, "Netz4", lead)
-    folder = lc.post("/api/nodes", {"kind": "folder", "title": "Heim", "space": "karte"}, format="json").json()["id"]
-    r = lc.post("/api/nodes", {"kind": "page", "title": "Notizen", "parent": folder}, format="json")
-    assert r.status_code == 201 and r.json()["space"] == "karte", r.content
-    top = lc.post("/api/nodes", {"kind": "page", "title": "Oben", "space": "karte"}, format="json")
-    assert top.status_code == 201
-    pid = r.json()["id"]
-    assert lc.put(f"/api/pages/{pid}/content", {"html": "<p>Inhalt</p>", "base_version": 1, "content": {"type": "doc", "content": []}}, format="json").status_code == 200
-    assert {x["title"] for x in lc.get(f"/api/tree?parent={folder}").json()} == {"Notizen"}
-    assert pc.post("/api/nodes", {"kind": "page", "title": "x", "space": "karte"}, format="json").status_code == 404  # no team: no create right
-    assert lc.post("/api/nodes", {"kind": "page", "title": "Wiki", "space": "wiki"}, format="json").status_code == 404  # the wiki top level stays closed for a plain team leader
 
 
 def test_folder_export_contains_pages_as_pdf(admin, db, monkeypatch):
@@ -2884,3 +2713,136 @@ def test_password_audit_admin_set_and_cli_and_login_upgrade_silent():
     plain = User.objects.create_user("plain", password="x-Plain-pw-9!")
     p = APIClient(); p.force_authenticate(plain)
     assert p.get("/api/audit?action=password").status_code == 403 or p.get("/api/audit?action=password").json()["total"] == 0
+
+
+# --- folder rights only for admins and team leaders (0.9.12) ---
+@pytest.mark.django_db
+def test_folder_rights_only_admin_and_team_leader():
+    from .models import Team, TeamMember, NodePermission
+    from . import teams as teams_mod
+    admin = User.objects.create_superuser("Chef", "", "pw")
+    lead, mem, other, manager = (User.objects.create_user(n, password="x-test-pass-1") for n in ("lead", "mem", "other", "mgr"))
+    t = Team.objects.create(name="Alpha")
+    TeamMember.objects.create(team=t, user=lead, is_leader=True, can_write=True)
+    TeamMember.objects.create(team=t, user=mem, can_write=True)
+    teams_mod.sync(t)
+    ac = APIClient(); ac.force_authenticate(admin)
+    folder = create(ac, "folder", "Ordner", t.area_id)
+    grp = Group.objects.filter(name__startswith="Team Alpha").first()
+    # a user holding R (can_manage) on the folder is no longer enough
+    g2 = Group.objects.create(name="Verwalter"); g2.user_set.add(manager)
+    NodePermission.objects.create(node_id=t.area_id, group=g2, can_read=True, can_write=True, can_manage=True)
+    clients = {}
+    for u in (lead, mem, other, manager):
+        c = APIClient(); c.force_authenticate(u); clients[u.username] = c
+    body = {"rows": [{"group": grp.id, "can_read": True, "can_write": True, "can_publish": False, "can_manage": False}]}
+    assert clients["lead"].get(f"/api/nodes/{folder}/permissions").status_code == 200
+    assert clients["lead"].put(f"/api/nodes/{folder}/permissions", body, format="json").status_code == 200
+    for n in ("mem", "mgr"):
+        assert clients[n].get(f"/api/nodes/{folder}/permissions").status_code == 403, n
+        assert clients[n].put(f"/api/nodes/{folder}/permissions", body, format="json").status_code == 403, n
+    assert clients["other"].get(f"/api/nodes/{folder}/permissions").status_code in (403, 404)
+    assert ac.put(f"/api/nodes/{folder}/permissions", body, format="json").status_code == 200
+    # the Verwaltung list: leader sees only own team, admin sees all wiki areas, members nothing
+    assert [r["name"] for r in clients["lead"].get("/api/admin/rights-roots").json()] == ["Alpha"]
+    assert any(r["name"] == "Alpha" for r in ac.get("/api/admin/rights-roots").json())
+    assert clients["mem"].get("/api/admin/rights-roots").status_code == 403
+
+
+# --- mind maps ("Karten", 0.9.12) ---------------------------------------------------------------------------------
+def _mm(**extra):
+    root = {"id": "r", "title": "Server", "children": [
+        {"id": "a", "title": "Proxmox", "side": "r", "color": "orange", "icon": "server", "link": {"type": "web", "url": "https://pve.example.lan:8006"},
+         "children": [{"id": "b", "title": "pve1", "children": []}]},
+        {"id": "c", "title": "VMware", "side": "l", "children": []}]}
+    return {"root": root, "cross": [{"from": "b", "to": "c", "label": "siehe auch"}], **extra}
+
+
+def test_mindmap_create_save_history_and_search(admin, db):
+    area = create(admin, "area", "IT")
+    folder = create(admin, "folder", "Doku", area)
+    page = create(admin, "page", "Findus Betrieb", folder)
+    m = create(admin, "map", "Server", folder)
+    assert admin.get(f"/api/nodes/{m}").json()["kind"] == "map"
+    content = _mm()
+    content["root"]["children"][0]["children"][0]["link"] = {"type": "page", "target": page}
+    r = admin.put(f"/api/pages/{m}/content", {"content": content, "base_version": 1}, format="json")
+    assert r.status_code == 200, r.content
+    saved = admin.get(f"/api/nodes/{m}").json()["content"]
+    assert saved["root"]["children"][0]["link"] == {"type": "web", "url": "https://pve.example.lan:8006"}
+    assert saved["cross"] == [{"from": "b", "to": "c", "label": "siehe auch"}]
+    assert [(h["id"], h["kind"]) for h in admin.get("/api/search", {"q": "pve1"}).json()] == [(m, "map")]
+    assert [h["id"] for h in admin.get("/api/search", {"q": "pve.example.lan"}).json()] == [m]
+    rev = admin.get(f"/api/nodes/{m}/history").json()[0]["id"]
+    assert admin.post(f"/api/nodes/{m}/history/{rev}/restore").status_code == 200
+    assert admin.post("/api/nodes", {"kind": "map", "title": "Oben"}, format="json").status_code in (400, 403, 404)  # maps live in a folder or area
+    assert admin.post("/api/nodes", {"kind": "link", "title": "x", "parent": folder}, format="json").status_code == 400  # network shortcuts are gone
+    assert admin.post("/api/nodes", {"kind": "folder", "title": "x", "space": "karte"}, format="json").status_code == 400
+
+
+@pytest.mark.parametrize("bad", [
+    lambda c: c.update(root="x"),
+    lambda c: c["root"].update(id=""),
+    lambda c: c["root"]["children"][1].update(id="a"),  # duplicate id
+    lambda c: c["root"]["children"][0]["link"].update(url="javascript:alert(1)"),
+    lambda c: c["root"]["children"][0]["link"].update(url="ftp://x"),
+    lambda c: c["root"]["children"][0]["link"].update(url="https://a b"),
+    lambda c: c["root"]["children"][0].update(link={"type": "exec", "url": "x"}),
+    lambda c: c["root"]["children"][0].update(link={"type": "page", "target": "not-a-uuid"}),
+    lambda c: c["root"]["children"][0].update(color="pink"),
+    lambda c: c["root"]["children"][0].update(icon="<script>"),
+    lambda c: c["cross"].append({"from": "a", "to": "zzz"}),
+    lambda c: c["cross"].append({"from": "a", "to": "a"}),
+])
+def test_mindmap_content_is_validated(admin, db, bad):
+    m = create(admin, "map", "K", create(admin, "area", "IT"))
+    c = _mm(); bad(c)
+    assert admin.put(f"/api/pages/{m}/content", {"content": c, "base_version": 1}, format="json").status_code == 400
+
+
+def test_mindmap_limits(admin, db):
+    m = create(admin, "map", "K", create(admin, "area", "IT"))
+    wide = {"root": {"id": "r", "title": "x", "children": [{"id": f"n{i}", "title": "k", "children": []} for i in range(1600)]}, "cross": []}
+    assert admin.put(f"/api/pages/{m}/content", {"content": wide, "base_version": 1}, format="json").status_code == 400
+    deep = {"id": "d0", "title": "x", "children": []}
+    cur = deep
+    for i in range(1, 40):
+        nxt = {"id": f"d{i}", "title": "x", "children": []}; cur["children"].append(nxt); cur = nxt
+    assert admin.put(f"/api/pages/{m}/content", {"content": {"root": deep, "cross": []}, "base_version": 1}, format="json").status_code == 400
+    t = {"root": {"id": "r", "title": "t" * 500, "children": []}, "cross": []}
+    assert admin.put(f"/api/pages/{m}/content", {"content": t, "base_version": 1}, format="json").status_code == 200
+    assert len(admin.get(f"/api/nodes/{m}").json()["content"]["root"]["title"]) == 200
+
+
+def test_mindmap_rights_follow_the_folder(admin, db):
+    lead, lc = _member("mia"); plain, pc = _member("pit")
+    t = _team(admin, "Karten", lead)
+    m = create(lc, "map", "Teamkarte", t["area"])
+    assert lc.put(f"/api/pages/{m}/content", {"content": _mm(), "base_version": 1}, format="json").status_code == 200
+    assert pc.get(f"/api/nodes/{m}").status_code == 404
+    assert pc.put(f"/api/pages/{m}/content", {"content": _mm(), "base_version": 2}, format="json").status_code in (403, 404)
+
+
+def test_network_data_migration_deletes_everything_and_is_irreversible(admin, db):
+    import importlib
+    from django.apps import apps
+    from django.db import connection
+    from .models import Node, Team
+    mig = importlib.import_module("core.migrations.0038_delete_network_data_irreversible")
+    area = create(admin, "area", "IT")
+    keep = create(admin, "map", "Neue Karte", area)
+    # an old network tree as the pre-0.9.12 system had it: raw rows with the retired space and kinds
+    old = Node.objects.create(kind="area", space="karte", title="Altes Netz", created_by=None)
+    sub = Node.objects.create(kind="folder", space="karte", title="Keller", parent=old)
+    Node.objects.create(kind="map", space="karte", title="Rack", parent=sub)
+    Node.objects.create(kind="link", space="karte", title="Verknüpfung", parent=sub)
+    t = Team.objects.create(name="Alt", disabled_features=["tasks", "network"])
+    mig.delete_network_data(apps, connection.schema_editor() if False else None)
+    assert not Node.objects.filter(space="karte").exists() and not Node.objects.filter(kind="link").exists()
+    assert Node.objects.filter(pk=keep).exists() and Node.objects.filter(pk=area).exists()  # wiki content is untouched
+    t.refresh_from_db()
+    assert t.disabled_features == ["tasks"]
+    # no reverse operation: rolling back is refused
+    from django.db.migrations.operations.special import RunPython
+    op = [o for o in mig.Migration.operations if isinstance(o, RunPython)][0]
+    assert op.reversible is False

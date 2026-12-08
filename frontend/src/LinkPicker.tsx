@@ -3,11 +3,11 @@ import { api } from "./api";
 import { tr } from "./i18n";
 
 interface Hit { id: string; kind: string; title: string; path: string; group?: string }
-const KIND_LABEL: Record<string, string> = { folder: "Ordner", page: "Seite", file: "Datei" };
+const KIND_LABEL: Record<string, string> = { folder: "Ordner", page: "Seite", file: "Datei", map: "Karte" };
 
 /** "Link einfügen": pick a Findus page, folder or file by title (the normal search, so only what the user may read) or type an external address.
  *  onDone gets the address and, for a Findus target, its title; "" removes the link. */
-export function LinkPicker({ prev, onDone, onCancel }: { prev?: string; onDone: (href: string, title?: string) => void; onCancel: () => void }) {
+export function LinkPicker({ prev, onDone, onCancel, findusOnly }: { prev?: string; onDone: (href: string, title?: string, kind?: string) => void; onCancel: () => void; findusOnly?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [tab, setTab] = useState<"findus" | "extern">(prev && !prev.startsWith("/n/") ? "extern" : "findus");
   const [q, setQ] = useState("");
@@ -23,13 +23,13 @@ export function LinkPicker({ prev, onDone, onCancel }: { prev?: string; onDone: 
     }).catch(() => !stale && setHits([])), 250);
     return () => { stale = true; clearTimeout(t); };
   }, [q, tab]);
-  const pick = (h: Hit) => onDone(`/n/${h.id}`, h.title);
+  const pick = (h: Hit) => onDone(`/n/${h.id}`, h.title, h.kind);
   return (
     <dialog ref={ref} className="dialog modal link-picker" aria-label={tr("Link einfügen")} onClose={onCancel}>
       <h2>{tr("Link einfügen")}</h2>
       <div className="tabs-inline" role="tablist">
         <button role="tab" type="button" aria-selected={tab === "findus"} onClick={() => setTab("findus")}>{tr("Findus-Seite")}</button>
-        <button role="tab" type="button" aria-selected={tab === "extern"} onClick={() => setTab("extern")}>{tr("Externe Adresse")}</button>
+        {!findusOnly && <button role="tab" type="button" aria-selected={tab === "extern"} onClick={() => setTab("extern")}>{tr("Externe Adresse")}</button>}
       </div>
       {tab === "findus" ? (
         <>

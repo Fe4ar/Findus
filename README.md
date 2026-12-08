@@ -1,18 +1,18 @@
 # Findus
 
-[![Version](https://img.shields.io/badge/version-0.9.11-orange)](https://github.com/Fe4ar/Findus/releases/latest)
+[![Version](https://img.shields.io/badge/version-0.9.12-orange)](https://github.com/Fe4ar/Findus/releases/latest)
 [![License](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
 
 **English** · [Deutsch](#deutsch)
 
 Findus is a self-hosted internal wiki and documentation hub for small IT teams. One place for how-tos, network
 documentation and files: a folder tree with wiki pages, files with version history, Office documents in the browser,
-diagrams, rack and network maps with live status, and a public FAQ for your users. Everything runs on your own server
+diagrams, mind maps with links, and a public FAQ for your users. Everything runs on your own server
 with Docker; nothing calls external services.
 
 > **Status:** private preview. Try the [demo](#demo) (static, fictional data, no backend).
 
-## Current version: <!--v-->0.9.11<!--/v--> · [Changelog](CHANGELOG.md)
+## Current version: <!--v-->0.9.12<!--/v--> · [Changelog](CHANGELOG.md)
 
 The latest stable release is shown in the badge above and on the [Releases](https://github.com/Fe4ar/Findus/releases) page;
 every release lists what changed in the [Changelog](CHANGELOG.md).
@@ -31,18 +31,15 @@ every release lists what changed in the [Changelog](CHANGELOG.md).
 
 ![Wiki page](docs/screenshots/wiki-seite-dunkel.png)
 
-**Network documentation**
-- Rack and topology maps: 16 device types with front graphics, snapping into rack units, front/back view, ports and cables
-- Live reachability per device, cable colours by medium or VLAN, rack metrics (units, power, weight), search inside maps
-- Undo/redo, copy/paste, multi-select, export as SVG or PNG; link devices to manuals and diagrams
-
-![Network map](docs/screenshots/netzwerkkarte-dunkel.png)
+**Maps**
+- Mind maps next to pages and folders: a centre box and branches left and right to any depth, with colour, icon and a link per box (web address, page, folder, file or another map) that opens on click
+- "See also" arrows between any two boxes; edited in place, versioned with history, searchable, with the rights of their folder
 
 **Teams and permissions**
 - Teams with their own knowledge area, members, leaders and a read or read/write right per member; a team may start empty
 - A team's leader shares a folder with other teams (read or edit, shown by a small icon); a personal private area per user that nobody else, not even an admin, can read
 - Permissions per group with inheritance down the tree, per-user download/export right, audit log
-- Functions per team (wiki, FAQ, tasks, network, export) can be switched on and off; team leaders manage their own
+- Functions per team (wiki, FAQ, tasks, export) can be switched on and off; team leaders manage their own
 - Trash per team with retention and a purge timer; page view counter and statistics
 - Own password change in the profile; login lock after repeated failures (per user and address), HSTS and a strict Content-Security-Policy, document servers only for signed-in users
 
@@ -118,11 +115,11 @@ AGPL-3.0 (draft, see [LICENSE](LICENSE)). Fonts: Inter, SIL Open Font License.
 
 ## Deutsch
 Findus ist ein selbst gehostetes internes Wiki und Dokumentationssystem für kleine IT-Teams: Ordnerbaum mit
-Wiki-Seiten, Dateien mit Versionen, Office-Dokumente im Browser (OnlyOffice), Schaubilder (draw.io), Rack- und
-Netzwerkkarten mit Live-Status, Teams mit eigenen Wissensbereichen und Rechten sowie ein öffentliches FAQ für Anwender.
+Wiki-Seiten, Dateien mit Versionen, Office-Dokumente im Browser (OnlyOffice), Schaubilder (draw.io), Mindmap-Karten
+mit Links, Teams mit eigenen Wissensbereichen und Rechten sowie ein öffentliches FAQ für Anwender.
 Alles läuft auf dem eigenen Server, ohne externe Dienste.
 
-**Aktuelle Version: <!--v-->0.9.11<!--/v-->** – was neu ist, steht im [Changelog](CHANGELOG.md) und bei den [Releases](https://github.com/Fe4ar/Findus/releases).
+**Aktuelle Version: <!--v-->0.9.12<!--/v-->** – was neu ist, steht im [Changelog](CHANGELOG.md) und bei den [Releases](https://github.com/Fe4ar/Findus/releases).
 Die Bilder oben zeigen eine Testinstanz mit erfundenen Daten, hier im dunklen Design; das helle Design gibt es zusätzlich.
 
 **Schnellstart:** `.env.example` nach `.env` kopieren und Secrets setzen, `docker compose up -d --build`,

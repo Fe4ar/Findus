@@ -11,11 +11,11 @@ import { tr } from "./i18n";
 // "Klassisch": the wiki as a file-manager style folder view (path bar, big icons or a sortable list, multi-select, drag and drop to move).
 // It shows the direct level of one folder only; opening a folder replaces the view (the URL changes, so the browser's back button works).
 
-interface Row extends NodeSummary { can_manage?: boolean; from?: string; updated_at?: string; updated_by?: string | null; size?: number | null }
+interface Row extends NodeSummary { from?: string; updated_at?: string; updated_by?: string | null; size?: number | null }
 type Layout = "icons" | "list";
 type SortKey = "title" | "kind" | "updated_at" | "updated_by";
 const LAYOUT_KEY = "findus-explorer-layout";
-const KIND_LABEL = (k: Kind) => ({ area: tr("Bereich"), folder: tr("Ordner"), page: tr("Seite"), file: tr("Datei"), map: tr("Karte"), link: tr("Netzplan") }[k]);
+const KIND_LABEL = (k: Kind) => ({ area: tr("Bereich"), folder: tr("Ordner"), page: tr("Seite"), file: tr("Datei"), map: tr("Karte") }[k]);
 
 export function Explorer({ node, onSelect, onChanged, onTree, canExport = false, incoming }: {
   incoming?: "team" | "user"; // top of a team area / of the private area: also list what others shared with the team / the user
@@ -93,10 +93,10 @@ export function Explorer({ node, onSelect, onChanged, onTree, canExport = false,
   const mayChange = selected.length > 0 && selected.every((r) => r.writable !== false && r.kind !== "area");
   const mayDelete = mayChange && selected.every((r) => !r.received);
 
-  async function create(kind: "folder" | "page") {
+  async function create(kind: "folder" | "page" | "map") {
     if (!node) return;
     setMenu(false);
-    const title = await ask({ title: kind === "folder" ? tr("Neuer Ordner") : tr("Neue Seite"), label: kind === "folder" ? tr("Name") : tr("Titel"), ok: tr("Anlegen"), validate: (v) => (v.trim() ? null : tr("Bitte einen Namen eingeben.")) });
+    const title = await ask({ title: kind === "folder" ? tr("Neuer Ordner") : kind === "map" ? tr("Neue Karte") : tr("Neue Seite"), label: kind === "page" ? tr("Titel") : tr("Name"), ok: tr("Anlegen"), validate: (v) => (v.trim() ? null : tr("Bitte einen Namen eingeben.")) });
     if (!title?.trim()) return;
     try { await api("/api/nodes", { method: "POST", body: { kind, title: title.trim(), parent: node.id } }); changed(); }
     catch (e) { notify(e instanceof ApiError ? e.message : tr("Anlegen fehlgeschlagen.")); }
@@ -147,7 +147,7 @@ export function Explorer({ node, onSelect, onChanged, onTree, canExport = false,
       out.push({ key: "md", label: tr("Als Markdown (ZIP) exportieren"), run: () => { location.href = `/api/nodes/${r.id}/export?type=md`; } });
     }
     if (canExport && r.kind === "file") out.push({ key: "download", label: tr("Herunterladen"), run: () => void download(r) });
-    if (isDir(r) && r.can_manage) out.push({ key: "rights", label: tr("Eigenschaften & Rechte …"), run: () => open(r) });
+    if (isDir(r) && r.writable !== false) out.push({ key: "rights", label: tr("Eigenschaften …"), run: () => open(r) });
     if (r.writable !== false && r.kind !== "area") out.push({ key: "rename", label: tr("Umbenennen"), run: () => { setSel(new Set([r.id])); void rename(r); } });
     if (r.can_leave) out.push({ key: "leave", label: tr("Entfernen"), run: () => void leave(r), danger: true });
     if (r.writable !== false && r.kind !== "area" && !r.received) out.push({ key: "delete", label: tr("Löschen"), run: () => { setSel(new Set([r.id])); void remove([r]); }, danger: true });
@@ -243,6 +243,7 @@ export function Explorer({ node, onSelect, onChanged, onTree, canExport = false,
               <ul className="menu" role="menu">
                 <li><button role="menuitem" onClick={() => void create("folder")}>{tr("Ordner")}</button></li>
                 <li><button role="menuitem" onClick={() => void create("page")}>{tr("Seite")}</button></li>
+                <li><button role="menuitem" onClick={() => void create("map")}>{tr("Karte")}</button></li>
                 <li><label role="menuitem" className="menu-label">{busy ? tr("Lade hoch …") : tr("Datei hochladen")}<input type="file" multiple hidden onChange={(e) => { const f = [...(e.target.files ?? [])]; e.target.value = ""; void upload(f); }} /></label></li>
                 <li><button role="menuitem" onClick={() => { setMenu(false); setImporting(true); }}>{tr("Ordner importieren …")}</button></li>
               </ul>
@@ -290,6 +291,7 @@ export function Explorer({ node, onSelect, onChanged, onTree, canExport = false,
             <>
               <li><button role="menuitem" onClick={() => { setCtx(null); void create("folder"); }}>{tr("Neuer Ordner")}</button></li>
               <li><button role="menuitem" onClick={() => { setCtx(null); void create("page"); }}>{tr("Neue Seite")}</button></li>
+              <li><button role="menuitem" onClick={() => { setCtx(null); void create("map"); }}>{tr("Neue Karte")}</button></li>
               <li><label role="menuitem" className="menu-label">{tr("Datei hochladen")}<input type="file" multiple hidden onChange={(e) => { const f = [...(e.target.files ?? [])]; e.target.value = ""; setCtx(null); void upload(f); }} /></label></li>
               <li><button role="menuitem" onClick={() => { setCtx(null); setImporting(true); }}>{tr("Ordner importieren …")}</button></li>
             </>

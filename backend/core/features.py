@@ -1,16 +1,16 @@
-"""Functions per team: an admin switches Wiki, FAQ, Aufgaben, Netzwerk and Export on or off for each team.
+"""Functions per team: an admin switches Wiki, FAQ, Aufgaben and Export on or off for each team.
 
 A user has a function when at least one of their teams has it on. Admins always have all of them. Users without a team
 only get the FAQ ("Alle Anwender", plus download of what they may read there), unless an admin gave their groups rights
-outside every team (the old global or per-folder rights): those keep all functions until they join a team. Teams store only what is OFF. Aufgaben and
-Netzwerk (OPT_IN) are off for every new team until an admin releases them; only an admin switches functions, leaders do not.
+outside every team (the old global or per-folder rights): those keep all functions until they join a team. Teams store only what is OFF. Aufgaben
+(OPT_IN) is off for every new team until an admin releases them; only an admin switches functions, leaders do not.
 Without release the function is invisible and every route answers 403 (also for the legacy rights above). The checks sit in permissions.can() and
 can_download(), so every view obeys them, not only the navigation.
 """
 from .models import OPT_IN_FEATURES
 from .permissions import _chain, _grants, is_admin
 
-FEATURES = {"wiki": "Wiki", "faq": "FAQ", "tasks": "Aufgaben", "network": "Netzwerk", "export": "Export"}
+FEATURES = {"wiki": "Wiki", "faq": "FAQ", "tasks": "Aufgaben", "export": "Export"}
 
 
 def enabled(user):
@@ -31,6 +31,6 @@ def enabled(user):
 
 
 def feature_of(node):
-    """Function a node belongs to: public areas are the FAQ, the Karte space is Netzwerk, everything else Wiki."""
+    """Function a node belongs to: public areas are the FAQ, everything else Wiki."""
     root = _chain(node)[-1]
-    return "faq" if root.is_public else "network" if root.space == root.KARTE else "wiki"
+    return "faq" if root.is_public else "wiki"

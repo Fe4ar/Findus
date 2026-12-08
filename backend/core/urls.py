@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import admin_api, shares, dashboard, integrations, public, stats, export, files, folders_io, maps, search, services, tasks, views, wopi
+from . import admin_api, shares, dashboard, integrations, public, stats, export, files, folders_io, search, services, tasks, views, wopi
 
 urlpatterns = [
     path("api/health", views.health),
@@ -23,9 +23,6 @@ urlpatterns = [
     path("api/integrations/todoist/sync", integrations.todoist_sync_now),
     path("api/admin/integrations", integrations.admin_integrations),
     path("api/tasks/<int:task_id>", tasks.task_edit),
-    path("api/maps/<uuid:node_id>/status", maps.map_status),
-    path("api/pages", maps.page_list),
-    path("api/nodes/<uuid:node_id>/maps", maps.page_maps),
     path("api/nodes/<uuid:node_id>/export", export.export_node),
     path("api/search", search.search),
     path("api/nodes/<uuid:node_id>/view", stats.record_view),
@@ -47,6 +44,7 @@ urlpatterns = [
     path("api/dashboard/shortcuts", dashboard.shortcut_create),
     path("api/dashboard/shortcuts/<int:sc_id>", dashboard.shortcut_edit),
     path("api/dashboard/order", dashboard.order),
+    path("api/admin/rights-roots", admin_api.rights_roots),
     path("api/admin/users", admin_api.users),
     path("api/admin/users/<int:user_id>", admin_api.user_edit),
     path("api/admin/users/<int:user_id>/restore", admin_api.user_restore),

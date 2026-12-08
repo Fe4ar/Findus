@@ -7,12 +7,12 @@ import { ImportDialog } from "./Import";
 import { ShareDialog } from "./Share";
 import { tr, trs } from "./i18n";
 
-const EMOJI: Partial<Record<Kind, string>> = { file: "📎", map: "🗺️", link: "📐" };
+const EMOJI: Partial<Record<Kind, string>> = { file: "📎" };
 
 export function KindIcon({ kind, size = 16 }: { kind: Kind; size?: number }) {
   return (
     <span className={`kind-icon k-${kind}`} aria-hidden="true">
-      {kind === "area" || kind === "folder" ? <Icon name="folder" size={size} /> : kind === "page" ? <Icon name="fileText" size={size} />
+      {kind === "area" || kind === "folder" ? <Icon name="folder" size={size} /> : kind === "page" ? <Icon name="fileText" size={size} /> : kind === "map" ? <Icon name="mindmap" size={size} />
         : <span style={{ fontSize: size * 0.95 }}>{EMOJI[kind]}</span>}
     </span>
   );
@@ -44,12 +44,12 @@ interface Menu {
   down?: string | null | undefined; // same for "Nach unten" (null = last; undefined = already last)
 }
 
-// Separate trees: the wiki and the network tab, both with areas at the top (network: maps and folders may also sit there).
-export type Space = "wiki" | "karte";
-const CHILD_KINDS: Record<Space, Kind[]> = { wiki: ["folder", "page"], karte: ["folder", "page", "map", "link"] };
-const ROOT_KINDS: Record<Space, Kind[]> = { wiki: ["area"], karte: ["area"] };
+// The wiki tree: areas at the top; folders hold folders, pages and maps (mind maps, "Karten").
+export type Space = "wiki";
+const CHILD_KINDS: Record<Space, Kind[]> = { wiki: ["folder", "page", "map"] };
+const ROOT_KINDS: Record<Space, Kind[]> = { wiki: ["area"] };
 const NEW_LABEL: Record<Kind, string> = {
-  area: "Neuer Bereich", folder: "Neuer Ordner", page: "Neue Seite", file: "", map: "Neue Karte", link: "Netzplan verknüpfen",
+  area: "Neuer Bereich", folder: "Neuer Ordner", page: "Neue Seite", file: "", map: "Neue Karte",
 };
 
 interface TreeProps {
@@ -72,7 +72,7 @@ export function Tree({ selected, onSelect, version, onChanged, space = "wiki", c
   treeUser = user;
   // With rootId the top level holds the area's folders and pages, so new items go into that area.
   const rootNode = rootId ? ({ id: rootId, kind: "area" } as NodeSummary) : null;
-  const topKinds = rootId ? CHILD_KINDS[space] : space === "karte" ? (["area", "folder", "page", "map", "link"] as Kind[]) : ROOT_KINDS[space];
+  const topKinds = rootId ? CHILD_KINDS[space] : ROOT_KINDS[space];
   const [menu, setMenu] = useState<Menu | null>(null);
   const [importing, setImporting] = useState<NodeSummary | null>(null);
   const [sharing, setSharing] = useState<NodeSummary | null>(null);
@@ -125,16 +125,6 @@ export function Tree({ selected, onSelect, version, onChanged, space = "wiki", c
   }
 
   async function create(kind: Kind, parent: NodeSummary | null) {
-    if (kind === "link") {
-      const ref = await ask({ title: tr("Netzplan verknüpfen"), label: tr("Link oder ID der .drawio-Datei aus dem Wiki"), ok: tr("Verknüpfen") });
-      const target = ref?.match(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/)?.[0];
-      if (!target) return;
-      await run(async () => {
-        const n = await api<NodeSummary>("/api/nodes", { method: "POST", body: { kind, target, parent: parent?.id, space } });
-        onSelect(n.id);
-      });
-      return;
-    }
     const question = { area: tr("Neuer Bereich"), folder: tr("Neuer Ordner"), page: tr("Neue Seite"), file: "", map: tr("Neue Karte") }[kind];
     const title = await ask({ title: question, label: kind === "page" ? tr("Titel") : tr("Name"), ok: tr("Anlegen"), validate: (v) => (v.trim() ? null : tr("Bitte einen Namen eingeben.")) });
     if (!title?.trim()) return;
@@ -155,15 +145,6 @@ export function Tree({ selected, onSelect, version, onChanged, space = "wiki", c
         e.preventDefault();
         if (canCreateRoot) setMenu({ x: e.clientX, y: e.clientY, node: null });
       }}
-      // In the map tree, dropping on empty space moves an item back to the top level.
-      onDragOver={(e) => { if (space === "karte" && e.dataTransfer.types.includes("text/x-node")) e.preventDefault(); }}
-      onDrop={(e) => {
-        const id = e.dataTransfer.getData("text/x-node");
-        if (space === "karte" && id) {
-          e.preventDefault();
-          move(id, null);
-        }
-      }}
     >
       {head && (
         <div className={`tree-head${selected === rootId ? " selected" : ""}${headDrop ? " drop" : ""}`}
@@ -171,7 +152,7 @@ export function Tree({ selected, onSelect, version, onChanged, space = "wiki", c
           onDragLeave={() => setHeadDrop(false)}
           onDrop={(e) => { setHeadDrop(false); const id = e.dataTransfer.getData("text/x-node"); if (rootId && id) { e.preventDefault(); reorder(id, null, rootId, true); } }}>
           <button className="tree-head-name" onClick={() => onSelect(null)} title={head}>
-            <Icon name={privateHead ? "lock" : space === "karte" ? "tree" : "users"} size={16} /><span className="label-text">{head}</span>
+            <Icon name={privateHead ? "lock" : "users"} size={16} /><span className="label-text">{head}</span>
           </button>
           {privateHead
             ? <span className="vis-badge vis-private" title={tr("Nur du siehst diesen Bereich")}>{tr("Nur du")}</span>

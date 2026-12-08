@@ -2,6 +2,12 @@
 
 All notable changes, newest first. Format after [Keep a Changelog](https://keepachangelog.com), versions follow [SemVer](https://semver.org).
 
+## [0.9.12] - 2026-12-08
+
+**Warning: this update permanently deletes all network data.** The Netzwerk tab is removed; network plans, devices, cables and the network folder tree are deleted by migration 0038 and cannot be restored. Back up (`scripts/backup.sh`) or export before updating. Wiki content is untouched.
+
+New: maps ("Karten") - mind maps with colours, icons, links (web address, page, folder, file, other map) and "see also" arrows, created next to pages and folders. Folder rights (L/S/V) are now set only by team leaders and admins under Administration > Rights.
+
 ## [0.9.11] - 2026-12-04
 
 Password changes are now recorded in the audit log: that it happened, for which account, by whom and from which address, never the password or its hash. Kinds: own change, forced change after the first login, set by an admin, failed attempt (wrong old password) and command line (shown as System/CLI).

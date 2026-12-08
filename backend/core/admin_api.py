@@ -633,3 +633,17 @@ def system(request):
         "disk": {"total": media.total, "free": media.free} if media else None,
         "django": django.get_version(), "python": platform.python_version(),
         "now": timezone.now(), "default_trash_days": DEFAULT_TRASH_DAYS})
+
+
+@api_view(["GET"])
+def rights_roots(request):
+    """Areas whose folder rights the caller may set (Verwaltung › Rechte): admins every wiki area, team leaders their teams' areas."""
+    from .models import Node
+    if is_admin(request.user):
+        teams = {t.area_id: t.name for t in Team.objects.exclude(area=None)}
+        areas = Node.objects.filter(kind=Node.AREA, space=Node.WIKI, owner=None, parent=None, deleted_at=None).order_by("title")
+        return Response([{"id": a.pk, "name": teams.get(a.pk, a.title), "team": a.pk in teams} for a in areas])
+    own = led(request.user).exclude(area=None).order_by("name")
+    if not own:
+        raise PermissionDenied()
+    return Response([{"id": t.area_id, "name": t.name, "team": True} for t in own])

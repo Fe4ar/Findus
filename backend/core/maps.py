@@ -1,103 +1,113 @@
-"""Network maps (Node kind "map"): live status per element and conversion of the old karte.json format.
+"""Maps (Node kind "map") are mind maps: a tree of boxes with a title, colour, icon and an optional link (web address or a Findus
+page, folder, file or map), plus "see also" cross links between any two boxes. They replace the old network tab (0.9.12).
 
-Map content (latest PageRevision.content): {"testdaten"?: bool, "hinweis"?: str, "elements": [...]}, element types
-rack {x, y, w, name, units}, device/switch {x, y, w, h, name, icon, ip, check, color, ports (switch),
-rack?: {id, u, h}}, text {x, y, w, h, text, color}, link {from, to, from_port?, to_port?, label, color}.
+Content (latest PageRevision.content):
+  {"root": Box, "cross": [{"from": id, "to": id, "label": str}]}
+  Box = {"id": str, "title": str, "side"?: "l"|"r" (first level only), "color"?: key, "icon"?: key, "collapsed"?: bool,
+         "link"?: {"type": "web", "url": "https://…"} | {"type": "page"|"folder"|"file"|"map", "target": <node id>, "title"?: str (shown as a hint)}, "children": [Box]}
 """
-import re
+from rest_framework.exceptions import ValidationError
 
-from rest_framework.decorators import api_view
-from rest_framework.exceptions import NotFound, PermissionDenied
-from rest_framework.response import Response
-
-from .features import enabled
-from .models import Node
-from .permissions import READ, can
-from .services import check_all
-
-CHECK_RE = re.compile(r"^(https?://\S+|tcp://[^\s:/]+:\d{1,5})$")
-MAX_CHECKS = 200
-DRAWIO_RE = re.compile(r'data-drawio="([0-9a-f-]{36})"')
+COLORS = ("blau", "gruen", "orange", "rot", "violett", "grau")
+ICONS = ("server", "storage", "network", "cloud", "shield", "vm", "user", "mail", "phone", "printer", "database", "lock")
+NODE_LINKS = ("page", "folder", "file", "map")
+MAX_NODES, MAX_DEPTH, MAX_CROSS, MAX_TITLE, MAX_URL = 1500, 30, 300, 200, 2000
 
 
-def element_checks(content):
-    """{element id: check URL} for elements with a supported live check."""
-    checks = {}
-    for e in (content or {}).get("elements", []):
-        check = str(e.get("check") or "").strip()
-        if e.get("id") and CHECK_RE.match(check):
-            checks[str(e["id"])] = check
-    return dict(list(checks.items())[:MAX_CHECKS])
+def _err(msg):
+    raise ValidationError({"content": msg})
 
 
-@api_view(["GET"])
-def map_status(request, node_id):
-    node = Node.objects.filter(pk=node_id, kind=Node.MAP, deleted_at=None).first()
-    if node is None or not can(request.user, READ, node):
-        raise NotFound()
-    rev = node.revisions.first()
-    checks = element_checks(rev.content if rev else {})
-    status = check_all(list(set(checks.values())))
-    return Response({eid: status.get(url) for eid, url in checks.items()})
+def _uuid(value):
+    import uuid
+    try:
+        return str(uuid.UUID(str(value)))
+    except (ValueError, AttributeError):
+        return None
 
 
-def from_karte_json(data):
-    """Converts the old single-map karte.json (rack + devices with uplink) into map content."""
-    units = data["rack"]["units"]
-    elements = [{"id": "rack", "type": "rack", "x": 20, "y": 20, "w": 320, "name": data["rack"]["name"], "units": units}]
-    loose = 0
-    for d in data["devices"]:
-        kind = "switch" if "switch" in d["name"].lower() else "device"
-        e = {"id": d["id"], "type": kind, "name": d["name"], "icon": d.get("icon", ""), "ip": d.get("ip", ""),
-             "check": d.get("check", ""), "color": "", "w": 170, "h": 56}
-        if kind == "switch":
-            e["ports"] = 24
-        if d.get("rack"):
-            e.update(x=0, y=0, rack={"id": "rack", "u": d["rack"]["u"], "h": d["rack"]["h"]})
-        else:
-            e.update(x=380 + (loose % 4) * 190, y=20 + (loose // 4) * 80)
-            loose += 1
-        elements.append(e)
-    elements += [{"id": f"link-{d['id']}", "type": "link", "from": d["id"], "to": d["uplink"], "label": d.get("port", ""),
-                  "color": ""} for d in data["devices"] if d.get("uplink")]
-    return {"testdaten": bool(data.get("testdaten")), "hinweis": data.get("hinweis", ""), "elements": elements}
+def _link(raw):
+    if raw in (None, "", {}):
+        return None
+    if not isinstance(raw, dict):
+        _err("Ungültiger Link.")
+    kind = raw.get("type")
+    if kind == "web":
+        url = str(raw.get("url") or "").strip()
+        if not url:
+            return {"type": "web", "url": ""}  # box with the web type chosen but no address yet
+        if len(url) > MAX_URL or not url.lower().startswith(("http://", "https://")) or any(c.isspace() or ord(c) < 32 for c in url):
+            _err("Adresse muss mit http:// oder https:// beginnen.")
+        return {"type": "web", "url": url}
+    if kind in NODE_LINKS:
+        target = _uuid(raw.get("target"))
+        if raw.get("target") and target is None:
+            _err("Ungültiges Linkziel.")
+        return {"type": kind, "target": target, "title": str(raw.get("title") or "")[:MAX_TITLE]}
+    _err("Unbekannter Linktyp.")
 
 
-@api_view(["GET"])
-def page_list(request):
-    """All wiki pages with their path, for the manual picker in the map editor."""
-    if not can(request.user, READ):
-        raise NotFound()
-    if "network" not in enabled(request.user):
-        raise PermissionDenied("Netzwerk ist für dein Team nicht aktiviert.")
-    pages = Node.objects.filter(space=Node.WIKI, kind=Node.PAGE, deleted_at=None).select_related("parent")
-    out = []
-    for p in pages:
-        if can(request.user, READ, p) and all(a.deleted_at is None for a in p.ancestors()):
-            out.append({"id": p.id, "title": p.title, "path": " / ".join(a.title for a in p.ancestors())})
-    return Response(sorted(out, key=lambda p: (p["path"], p["title"])))
+def validate_mindmap(content):
+    """Checks and normalizes map content; raises ValidationError. Unknown keys are dropped."""
+    if not isinstance(content, dict) or not isinstance(content.get("root"), dict):
+        _err("Karte braucht ein Zentrum (root).")
+    seen = set()
+
+    def box(raw, depth):
+        if not isinstance(raw, dict) or depth > MAX_DEPTH:
+            _err("Ungültiger Knoten oder zu tief verschachtelt.")
+        bid = str(raw.get("id") or "")
+        if not bid or len(bid) > 40 or bid in seen:
+            _err("Knoten brauchen eindeutige Kennungen.")
+        seen.add(bid)
+        if len(seen) > MAX_NODES:
+            _err(f"Höchstens {MAX_NODES} Knoten pro Karte.")
+        out = {"id": bid, "title": str(raw.get("title") or "")[:MAX_TITLE], "children": []}
+        if depth == 1 and raw.get("side") in ("l", "r"):
+            out["side"] = raw["side"]
+        if raw.get("color") is not None:
+            if raw["color"] not in COLORS:
+                _err("Unbekannte Farbe.")
+            out["color"] = raw["color"]
+        if raw.get("icon") is not None:
+            if raw["icon"] not in ICONS:
+                _err("Unbekanntes Icon.")
+            out["icon"] = raw["icon"]
+        if raw.get("collapsed"):
+            out["collapsed"] = True
+        if (link := _link(raw.get("link"))):
+            out["link"] = link
+        kids = raw.get("children") or []
+        if not isinstance(kids, list):
+            _err("children muss eine Liste sein.")
+        out["children"] = [box(c, depth + 1) for c in kids]
+        return out
+
+    root = box(content["root"], 0)
+    cross = []
+    for c in content.get("cross") or []:
+        if not isinstance(c, dict) or str(c.get("from")) not in seen or str(c.get("to")) not in seen or c.get("from") == c.get("to"):
+            _err("Ungültige Querverbindung.")
+        cross.append({"from": str(c["from"]), "to": str(c["to"]), "label": str(c.get("label") or "")[:60]})
+    if len(cross) > MAX_CROSS:
+        _err(f"Höchstens {MAX_CROSS} Querverbindungen.")
+    return {"root": root, "cross": cross}
 
 
-@api_view(["GET"])
-def page_maps(request, node_id):
-    """Backlinks: maps with elements whose "page" points at this node."""
-    node = Node.objects.filter(pk=node_id, deleted_at=None).first()
-    if node is None or not can(request.user, READ, node):
-        raise NotFound()
-    out = []
-    # shortcut: scans the latest revision of every map; fine for dozens of maps, index the links if it grows
-    for m in Node.objects.filter(space=Node.KARTE, kind=Node.MAP, deleted_at=None):
-        rev = m.revisions.first()
-        hits = [{"id": e.get("id"), "name": e.get("name") or e.get("type")}
-                for e in (rev.content if rev else {}).get("elements", []) if str(e.get("page") or "") == str(node.id)]
-        if hits and can(request.user, READ, m):
-            out.append({"id": m.id, "kind": m.kind, "title": m.title, "elements": hits})
-    # Shortcuts in the network tree to this node or to a diagram embedded in this page.
-    targets = {node.id}
-    rev = node.revisions.first() if node.kind == Node.PAGE else None
-    if rev:
-        targets |= set(DRAWIO_RE.findall(rev.content_html))
-    for link in Node.objects.filter(kind=Node.LINK, deleted_at=None, target_id__in=targets).order_by("title"):
-        if can(request.user, READ, link):
-            out.append({"id": link.id, "kind": link.kind, "title": link.title, "elements": []})
-    return Response(out)
+def mindmap_text(content):
+    """Searchable text of a map: box titles, web addresses and cross link labels."""
+    parts = []
+
+    def walk(b):
+        if not isinstance(b, dict):
+            return
+        parts.append(str(b.get("title") or ""))
+        link = b.get("link") or {}
+        if link.get("type") == "web":
+            parts.append(str(link.get("url") or ""))
+        for c in b.get("children") or []:
+            walk(c)
+
+    walk((content or {}).get("root"))
+    parts += [str(c.get("label") or "") for c in (content or {}).get("cross") or [] if isinstance(c, dict)]
+    return " ".join(p for p in parts if p)

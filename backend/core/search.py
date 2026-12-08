@@ -49,11 +49,10 @@ def html_text(content_html):
 
 
 def revision_text(kind, content, content_html):
-    """Searchable text of a page or map revision; maps contribute element names, IPs and labels."""
+    """Searchable text of a page or map revision; maps contribute box titles, web addresses and labels."""
     if kind == "map":
-        elements = (content or {}).get("elements") or []
-        return _clean(" ".join(str(e.get(k) or "") for e in elements if isinstance(e, dict)
-                               for k in ("name", "ip", "label", "text")))
+        from .maps import mindmap_text
+        return _clean(mindmap_text(content))
     return html_text(content_html)
 
 

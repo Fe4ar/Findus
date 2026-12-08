@@ -4,14 +4,13 @@ import type { Editor as TipTap } from "@tiptap/react";
 import hljs from "highlight.js/lib/common";
 import { diffWords, type Change } from "diff";
 import { api, ApiError, formatDate, NodeDetail } from "./api";
-import { MapLinks } from "./Karte";
+import { MindmapView } from "./Mindmap";
 import { useDirty } from "./Tabs";
 import { Editor } from "./Editor";
 import { FileView, uploadFile } from "./FileView";
 import { isOffice } from "./OnlyOffice";
 import { DocEmbed } from "./DocEmbed";
 import { Explorer } from "./Explorer";
-import { Rights } from "./Rights";
 import { DrawioView, EMPTY_DRAWIO } from "./Drawio";
 import { ask, confirmDialog, notify } from "./Dialog";
 import { tr } from "./i18n";
@@ -60,7 +59,7 @@ export function NodeView({ id, onSelect, onChanged, explorer, onTree, canExport,
       </nav>
       <div className="node-grid">
         <div className="node-main">
-          {(node.kind === "page" || node.kind === "file") && (
+          {(node.kind === "page" || node.kind === "file" || node.kind === "map") && (
             <div className="tabs" role="tablist">
               <button role="tab" aria-selected={tab === "content"} onClick={() => setTab("content")}>{tr("Inhalt")}</button>
               <button role="tab" aria-selected={tab === "history"} onClick={() => setTab("history")}>{tr("Versionen")}</button>
@@ -70,6 +69,8 @@ export function NodeView({ id, onSelect, onChanged, explorer, onTree, canExport,
             <History node={node} onRestored={(n) => { update(n); setTab("content"); }} />
           ) : node.kind === "page" ? (
             <Page node={node} onSaved={update} />
+          ) : node.kind === "map" ? (
+            <MindmapView node={node} onSaved={update} />
           ) : node.kind === "file" ? (
             <FileView node={node} onChanged={update} />
           ) : explorer && node.space === "wiki" ? (
@@ -410,8 +411,6 @@ function Meta({ node, onSaved }: { node: NodeDetail; onSaved: (n: NodeDetail) =>
         </dl>
       )}
       {!editing && node.permissions.write && <button onClick={() => setEditing(true)}>{tr("Eigenschaften bearbeiten")}</button>}
-      {!editing && <MapLinks id={node.id} />}
-      {!editing && <Rights node={node} onSaved={onSaved} />}
     </aside>
   );
 }

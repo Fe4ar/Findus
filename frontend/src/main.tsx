@@ -9,7 +9,6 @@ import { Dashboard, Recent } from "./Dashboard";
 import { Admin, AdminNav } from "./Admin";
 import { Faq } from "./Faq";
 import { TaskBoard } from "./TaskBoard";
-import { NetView } from "./Karte";
 import { Search } from "./Search";
 import {
   currentPath, DocTab, loadTabs, MAX_TABS, newTabId, nodeIdOf, pinnedFirst, saveTabs, TabBar, TabContext, TabState, wantsNewTab,
@@ -21,7 +20,7 @@ import "./styles.css";
 import { tr, useLang, setLang, getLang, LANGS, Lang } from "./i18n";
 import { Explorer } from "./Explorer";
 
-// Top-level tabs: "overview", "team-<id>" (one per team, its area), "wiki" (areas outside every team), "tasks", "map",
+// Top-level tabs: "overview", "team-<id>" (one per team, its area), "wiki" (areas outside every team), "tasks",
 // "faq" (Alle Anwender, the public areas) and "admin" (not in the bar).
 type Tab = string;
 const teamLabel = (name: string) => (/^team\b/i.test(name) ? name : tr("Team {name}", { name }));
@@ -36,17 +35,14 @@ function tabsFor(me: Me): NavTab[] {
     ...(on("wiki") ? nav.teams.map((t) => ({ id: `team-${t.id}`, label: teamLabel(t.name), path: `/n/${t.area}`, team: true })) : []),
     ...(on("wiki") && nav.other ? [{ id: "wiki", label: tr("Wiki"), path: "/wiki" }] : []),
     ...(on("tasks") ? [{ id: "tasks", label: tr("Aufgaben"), path: "/aufgaben" }] : []),
-    ...(on("network") ? [{ id: "map", label: tr("Netzwerk"), path: "/netzwerk" }] : []),
     ...(on("faq") ? [{ id: "faq", label: tr("Alle Anwender"), path: "/anwender" }] : []),
     ...extensions.filter((e) => e.show(me)).map((e) => ({ id: e.id, label: e.label, path: e.path })),
   ];
 }
 
 
-// The tab was called "Karte" before; old /karte links keep working.
-if (location.pathname.startsWith("/karte")) {
-  history.replaceState(null, "", location.pathname.replace(/^\/karte/, "/netzwerk") + location.search);
-}
+// The Netzwerk tab is gone (0.9.12, replaced by maps in the wiki): old /netzwerk and /karte links lead to the overview.
+if (/^\/(netzwerk|karte)/.test(location.pathname)) history.replaceState(null, "", "/");
 
 
 
@@ -60,11 +56,11 @@ function sectionOf(path: string, nodeTab: Tab | undefined): Tab {
   if (p.startsWith("/aufgaben")) return "tasks";
   const ext = extensions.find((e) => p.startsWith(e.path));
   if (ext) return ext.id;
-  return p.startsWith("/netzwerk") ? "map" : "overview";
+  return "overview";
 }
 
 // Paths a Ctrl/middle click may open as an in-app tab; everything else (downloads, admin, editors) stays native.
-const TAB_PATH = /^\/(?:$|n\/|wiki|netzwerk|karte|verwaltung|aufgaben|anwender)/;
+const TAB_PATH = /^\/(?:$|n\/|wiki|verwaltung|aufgaben|anwender)/;
 
 // The running version (from /api/health, the same source as VERSION), shown next to the logo for everybody.
 let versionPromise: Promise<string> | null = null;
@@ -299,7 +295,7 @@ function App() {
   // Tabs of a function the user's teams do not have (any more) are dropped, so nothing of it stays visible.
   useEffect(() => {
     if (!me?.features) return;
-    const ok = (p: string) => !(p.startsWith("/aufgaben") && !me.features!.includes("tasks")) && !(/^\/(netzwerk|karte)/.test(p) && !me.features!.includes("network"));
+    const ok = (p: string) => !(p.startsWith("/aufgaben") && !me.features!.includes("tasks")) && !/^\/(netzwerk|karte)/.test(p);
     setState((s) => {
       if (s.tabs.every((t) => ok(t.path))) return s;
       const kept = s.tabs.filter((t) => ok(t.path));
@@ -398,7 +394,7 @@ function App() {
       if (!a || a.hasAttribute("download") || a.target || !TAB_PATH.test(href)) return;
       e.preventDefault();
       e.stopPropagation();
-      openTab(href.replace(/^\/karte/, "/netzwerk"));
+      openTab(href);
     };
     document.addEventListener("click", onClick, true);
     document.addEventListener("auxclick", onClick, true);
@@ -414,8 +410,8 @@ function App() {
   if (me.must_change_password) return <ForcedPassword onDone={applyMe} onLogout={async () => { await api("/api/auth/logout", { method: "POST" }); setMe({ authenticated: false }); }} />;
   // Anonymous visitors only get the wiki tree with the public areas, and a single view without the tab bar.
   const rawSection = sectionOf(activePath, openId ? areaTab[openId] ?? lastTab.current : undefined);
-  const section: Tab = (rawSection === "tasks" || rawSection === "map") && !me.features?.includes(rawSection === "tasks" ? "tasks" : "network") ? "overview" : rawSection;
-  lastTab.current = section === "admin" || section === "overview" || section === "tasks" || section === "map" || extensions.some((e) => e.id === section) ? lastTab.current : section;
+  const section: Tab = rawSection === "tasks" && !me.features?.includes("tasks") ? "overview" : rawSection;
+  lastTab.current = section === "admin" || section === "overview" || section === "tasks" || extensions.some((e) => e.id === section) ? lastTab.current : section;
   const tabs = tabsFor(me);
   const team = me.nav?.teams.find((t) => `team-${t.id}` === section);
   // The tree sidebar (wiki, team, private, FAQ) can be folded away; the classic view puts the explorer to its right (combined view).
@@ -443,16 +439,10 @@ function App() {
             onOpenTab={(id) => openTab(`/n/${id}`)} />
         </nav>
       )}
-      {section === "map" && (
-        <nav className="sidebar" aria-label={tr("Netzwerk")}>
-          <Tree space="karte" head={tr("Netzwerk")} selected={selectedId} onSelect={(id) => go(id ? `/netzwerk/${id}` : "/netzwerk")} version={treeVersion}
-            onChanged={changed} canCreateRoot={!!me.can_create_network} onOpenTab={(id) => openTab(`/netzwerk/${id}`)} />
-        </nav>
-      )}
       {section === "admin" && (
         <nav className="sidebar" aria-label={tr("Verwaltung")}><AdminNav me={me} path={activePath} go={go} /></nav>
       )}
-      {(showTree || section === "map" || section === "admin") && <SideHandle width={sideW} onChange={changeSide} />}
+      {(showTree || section === "admin") && <SideHandle width={sideW} onChange={changeSide} />}
       <div className="workspace">
         {!anon && section !== "overview" && (
           <TabBar state={{ ...state, split }} dirty={dirty} version={treeVersion} onActivate={activate} onClose={closeTab}
@@ -483,14 +473,6 @@ function View({ path, anon, me, go, changed, onTree }: { path: string; anon: boo
   const explorer = !anon && me.wiki_view === "classic";
   const p = path.split("?")[0];
   const id = nodeIdOf(p);
-  if (p.startsWith("/netzwerk") && !anon && me.features?.includes("network")) {
-    return id ? <NetView key={id} id={id} onChanged={changed} search={path.split("?")[1] ?? ""} /> : (
-      <>
-        <h1>{tr("Netzwerk")}</h1>
-        <p className="muted">{tr("Links eine Karte oder einen Netzplan wählen. Rechtsklick legt Ordner, Karten und Netzplan-Verknüpfungen an, Ziehen verschiebt.")}</p>
-      </>
-    );
-  }
   if (p.startsWith("/verwaltung") && !anon) return <Admin me={me} path={path} go={go} />;
   const ext = extensions.find((e) => p.startsWith(e.path));
   if (ext && !anon && ext.show(me)) return <>{ext.render()}</>;

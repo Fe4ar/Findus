@@ -4,7 +4,7 @@ import { extensions } from "./extensions";
 import { Icon } from "./Icons";
 import { tr } from "./i18n";
 
-/** One open view in the in-app tab bar; its path is the URL it shows (e.g. /n/<id>, /netzwerk/<id>, /). */
+/** One open view in the in-app tab bar; its path is the URL it shows (e.g. /n/<id>, /). */
 export interface DocTab {
   id: string;
   path: string;
@@ -19,11 +19,11 @@ export interface TabState {
 
 // shortcut: the oldest clean, unpinned background tab closes beyond this; raise it if people miss tabs
 export const MAX_TABS = 20;
-const ICONS: Partial<Record<Kind, string>> = { area: "▣", folder: "📁", page: "📄", file: "📎", map: "🗺️", link: "📐" };
+const ICONS: Partial<Record<Kind, string>> = { area: "▣", folder: "📁", page: "📄", file: "📎", map: "🧭" };
 
 export const newTabId = () => Math.random().toString(36).slice(2, 10);
 export const currentPath = () => location.pathname + location.search;
-export const nodeIdOf = (path: string) => path.match(/^\/(?:n|netzwerk)\/([0-9a-f-]{36})/)?.[1] ?? null;
+export const nodeIdOf = (path: string) => path.match(/^\/n\/([0-9a-f-]{36})/)?.[1] ?? null;
 
 /** Ctrl/Cmd-click or middle click opens in a new tab, as in the browser. */
 export const wantsNewTab = (e: { ctrlKey: boolean; metaKey: boolean; button: number }) => e.ctrlKey || e.metaKey || e.button === 1;
@@ -69,7 +69,7 @@ function useTabLabel(path: string, version: number) {
     const id = nodeIdOf(path);
     if (!id) {
       const p = path.split("?")[0];
-      setLabel(p === "/" ? { icon: "🏠", title: tr("Übersicht") } : p.startsWith("/netzwerk") ? { icon: "🗺️", title: tr("Netzwerk") }
+      setLabel(p === "/" ? { icon: "🏠", title: tr("Übersicht") }
         : p.startsWith("/verwaltung") ? { icon: "gear", title: tr("Verwaltung") }
         : p.startsWith("/aufgaben") ? { icon: "✅", title: tr("Aufgaben") }
         : p.startsWith("/anwender") ? { icon: "❓", title: tr("Alle Anwender") }

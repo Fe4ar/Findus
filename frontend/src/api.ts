@@ -1,5 +1,5 @@
 import { tr, dateLocale } from "./i18n";
-export type Kind = "area" | "folder" | "page" | "file" | "map" | "link";
+export type Kind = "area" | "folder" | "page" | "file" | "map";
 
 export interface NodeSummary {
   id: string;
@@ -41,13 +41,12 @@ export interface NodeDetail extends NodeSummary {
   updated_by: string | null;
   updated_at: string;
   is_public: boolean;
-  space: "wiki" | "karte";
+  space: "wiki";
   breadcrumb: { id: string; title: string; kind: Kind }[];
   via_team?: number; // reached through a folder another team shared with this team
   via_user?: boolean; // reached through a private folder somebody shared with this user alone
   permissions: { read: boolean; write: boolean; publish: boolean; manage: boolean };
   content?: object | null;
-  target?: string | null; // links: the referenced node (a .drawio file)
   content_html?: string;
   versions?: FileVersion[];
 }
@@ -60,12 +59,11 @@ export interface Me {
   is_admin?: boolean;
   can_overview?: boolean;
   can_create_area?: boolean;
-  can_create_network?: boolean; // may create at the top of the network tree
   can_download?: boolean;
   collabora?: boolean;
   nav?: { private?: string | null; teams: { id: number; name: string; area: string; write: boolean }[]; other: boolean; public_areas: string[] };
   todoist?: boolean; // the administration allows the Todoist integration
-  features?: string[]; // functions of the user's teams: wiki, faq, tasks, network, export
+  features?: string[]; // functions of the user's teams: wiki, faq, tasks, export
   teams?: { id: number; name: string; leader: boolean; can_write: boolean }[];
   theme?: Theme;
   language?: string;
@@ -116,4 +114,10 @@ export function formatSize(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 ** 2) return `${(bytes / 1024).toFixed(0)} KB`;
   return `${(bytes / 1024 ** 2).toFixed(1)} MB`;
+}
+
+// SPA navigation from inside a view: main.tsx follows popstate.
+export function navigate(path: string) {
+  history.pushState(null, "", path);
+  dispatchEvent(new PopStateEvent("popstate"));
 }

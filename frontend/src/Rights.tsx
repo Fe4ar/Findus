@@ -12,9 +12,9 @@ interface GroupRights {
   inherited: Flags;
 }
 
-// Short headers keep the table inside the narrow meta panel; the legend below spells them out.
+// R (can_manage) stays stored but gives non-admins nothing any more (only admins and team leaders set rights, in Verwaltung), so no column.
 const FLAGS: [Flag, string, string][] = [
-  ["can_read", "Lesen", "L"], ["can_write", "Schreiben", "S"], ["can_publish", "Veröffentlichen", "V"], ["can_manage", "Rechte verwalten", "R"],
+  ["can_read", "Lesen", "L"], ["can_write", "Schreiben", "S"], ["can_publish", "Veröffentlichen", "V"],
 ];
 const NONE: Flags = { can_read: false, can_write: false, can_publish: false, can_manage: false };
 
@@ -22,7 +22,7 @@ const NONE: Flags = { can_read: false, can_write: false, can_publish: false, can
 export function Rights({ node, onSaved }: { node: NodeDetail; onSaved: (n: NodeDetail) => void }) {
   const [groups, setGroups] = useState<GroupRights[] | null>(null);
   const [saving, setSaving] = useState(false);
-  const manage = node.permissions.manage && (node.kind === "area" || node.kind === "folder");
+  const manage = node.kind === "area" || node.kind === "folder";  // the API refuses anyone but admins and the team's leaders
 
   useEffect(() => {
     if (manage) api<{ groups: GroupRights[] }>(`/api/nodes/${node.id}/permissions`).then((r) => setGroups(r.groups));
@@ -79,7 +79,7 @@ export function Rights({ node, onSaved }: { node: NodeDetail; onSaved: (n: NodeD
           ))}
         </tbody>
       </table>
-      <p className="muted">{tr("L Lesen, S Schreiben, V Veröffentlichen, R Rechte verwalten. Ausgegraut = geerbt (von oben oder global). Gilt für alles darunter.")}</p>
+      <p className="muted">{tr("L Lesen, S Schreiben, V Veröffentlichen. Ausgegraut = geerbt (von oben oder global). Gilt für alles darunter.")}</p>
     </section>
   );
 }

@@ -12,20 +12,20 @@ User = settings.AUTH_USER_MODEL
 
 
 class Node(models.Model):
-    AREA, FOLDER, PAGE, FILE, MAP, LINK = "area", "folder", "page", "file", "map", "link"
-    KINDS = [(AREA, "Bereich"), (FOLDER, "Ordner"), (PAGE, "Seite"), (FILE, "Datei"), (MAP, "Karte"), (LINK, "Verknüpfung")]
+    AREA, FOLDER, PAGE, FILE, MAP = "area", "folder", "page", "file", "map"
+    KINDS = [(AREA, "Bereich"), (FOLDER, "Ordner"), (PAGE, "Seite"), (FILE, "Datei"), (MAP, "Karte")]
     CONTAINERS = (AREA, FOLDER)
     # Kinds whose content is versioned in PageRevision.content.
     REVISIONED = (PAGE, MAP)
-    # Separate trees: the wiki and the network maps of the "Karte" tab.
-    WIKI, KARTE = "wiki", "karte"
-    SPACE_KINDS = {WIKI: (AREA, FOLDER, PAGE, FILE), KARTE: (AREA, FOLDER, PAGE, MAP, LINK)}
+    # Only the wiki tree is left: the old network tab ("karte" space, removed in 0.9.12) is gone with its data. A "map" is a mind map.
+    WIKI = "wiki"
+    SPACE_KINDS = {WIKI: (AREA, FOLDER, PAGE, FILE, MAP)}
     DRAFT, PUBLISHED = "draft", "published"
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     parent = models.ForeignKey("self", null=True, blank=True, on_delete=models.CASCADE, related_name="children")
     kind = models.CharField(max_length=10, choices=KINDS)
-    space = models.CharField(max_length=10, choices=[(WIKI, "Wiki"), (KARTE, "Karten")], default=WIKI)
+    space = models.CharField(max_length=10, choices=[(WIKI, "Wiki")], default=WIKI)
     # Only on links: the referenced node (a .drawio file in the wiki), so plans exist once and show in both trees.
     target = models.ForeignKey("self", null=True, blank=True, on_delete=models.SET_NULL, related_name="links")
     title = models.CharField(max_length=255)
@@ -198,7 +198,7 @@ class UserSettings(models.Model):
     must_change_password = models.BooleanField(default=False)
 
 
-OPT_IN_FEATURES = ("tasks", "network")
+OPT_IN_FEATURES = ("tasks",)
 
 
 def default_disabled_features():

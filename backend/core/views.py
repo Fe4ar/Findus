@@ -69,7 +69,6 @@ def node_detail(user, n):
         "parent": n.parent_id, "description": n.description, "tags": n.tags, "version": n.version,
         "is_public": n.is_public,
         "space": n.space,
-        "target": n.target_id if n.target and n.target.deleted_at is None else None,
         "created_by": user_name(n.created_by), "created_at": n.created_at,
         "updated_by": user_name(n.updated_by), "updated_at": n.updated_at,
         "breadcrumb": [{"id": a.id, "title": a.title, "kind": a.kind} for a in n.ancestors()],
@@ -108,22 +107,6 @@ def is_uuid(value):
         return False
 
 
-def is_drawio(node):
-    return node.kind == Node.FILE and node.space == Node.WIKI and node.title.lower().endswith(".drawio")
-
-
-def network_team_groups(user):
-    """(read group, write group) of the teams the user leads or writes in and whose network function is on: they may create at the top of the network tree."""
-    if not user.is_authenticated:
-        return []
-    out = []
-    for m in user.team_memberships.select_related("team"):
-        t = m.team
-        if (m.is_leader or m.can_write) and "network" not in t.disabled_features and t.read_group_id and t.write_group_id:
-            out.append((t.read_group, t.write_group))
-    return out
-
-
 def validate_parent(kind, parent, space=Node.WIKI):
     if kind not in Node.SPACE_KINDS[space]:
         raise ValidationError({"kind": "Dieser Typ ist hier nicht erlaubt."})
@@ -132,8 +115,6 @@ def validate_parent(kind, parent, space=Node.WIKI):
     if kind == Node.AREA:
         if parent is not None:
             raise ValidationError({"parent": "Bereiche liegen immer auf oberster Ebene."})
-    elif space == Node.KARTE and parent is None:
-        pass  # maps and folders may still sit at the top of the network tree (drag back to the top level)
     elif parent is None or parent.kind not in Node.CONTAINERS:
         raise ValidationError({"parent": "Ziel muss ein Bereich oder Ordner sein."})
 
@@ -227,7 +208,7 @@ def me_data(user):
         return {"authenticated": False}
     return {"authenticated": True, "username": user.get_username(), "name": user_name(user),
             "is_superuser": user.is_superuser, "is_admin": is_admin(user), "can_create_area": can(user, WRITE) and "wiki" in enabled(user),
-            "can_create_network": "network" in enabled(user) and (can(user, WRITE) or bool(network_team_groups(user))), "can_overview": can(user, READ),
+            "can_overview": can(user, READ),
             "can_download": can_download(user), "collabora": bool(settings.COLLABORA_UPSTREAM), "features": sorted(enabled(user)), "nav": nav_data(user), "todoist": IntegrationSettings.allowed(), "idle_logout_minutes": IntegrationSettings.idle_minutes(), "teams": [{"id": m.team_id, "name": m.team.name, "leader": m.is_leader, "can_write": m.is_leader or m.can_write}
                       for m in user.team_memberships.select_related("team")],
             "theme": getattr(getattr(user, "findus_settings", None), "theme", "auto"),
@@ -310,8 +291,6 @@ def tree(request):
         qs = parent.children.filter(deleted_at=None, hidden=False)  # inline attachments of pages stay out of the tree
     else:
         space = request.query_params.get("space") or Node.WIKI
-        if space == Node.KARTE and request.user.is_authenticated and "network" not in enabled(request.user):
-            raise PermissionDenied("Diese Funktion ist für dein Team nicht aktiviert.")
         qs = Node.objects.filter(parent=None, deleted_at=None, space=space)
         # Navigation tabs: "Alle Anwender" lists the public areas, the rest-of-wiki tab everything that is neither public nor a team's.
         scope = request.query_params.get("scope")
@@ -333,7 +312,7 @@ def tree(request):
         if not can(request.user, READ, n):
             continue
         row = {**node_summary(n, ctx), "writable": can(request.user, WRITE, n), "received": received,
-               **({"can_manage": can(request.user, MANAGE, n), "updated_at": n.updated_at, "updated_by": user_name(n.updated_by),
+               **({"updated_at": n.updated_at, "updated_by": user_name(n.updated_by),
                    "size": (n.file_versions.first().size if n.kind == Node.FILE and n.file_versions.exists() else None)} if details else {}),
                **({"can_share": can_share(request.user, n)} if n.kind in (Node.FOLDER, Node.PAGE, Node.FILE) else {})}
         if n.kind == Node.FOLDER and n.space == Node.WIKI:
@@ -348,31 +327,24 @@ def tree(request):
 @api_view(["POST"])
 def node_create(request):
     kind = request.data.get("kind")
-    if kind not in (Node.AREA, Node.FOLDER, Node.PAGE, Node.MAP, Node.LINK):
-        raise ValidationError({"kind": "area, folder, page, map oder link"})
-    target = None
-    if kind == Node.LINK:
-        target = Node.objects.filter(pk=request.data.get("target") or None, deleted_at=None).first() \
-            if is_uuid(request.data.get("target")) else None
-        if target is None or not can(request.user, READ, target) or not is_drawio(target):
-            raise ValidationError({"target": "Ziel muss eine draw.io-Datei im Wiki sein."})
-    title = (request.data.get("title") or "").strip() or (target.title.removesuffix(".drawio") if target else "")
+    if kind not in (Node.AREA, Node.FOLDER, Node.PAGE, Node.MAP):
+        raise ValidationError({"kind": "area, folder, page oder map"})
+    title = (request.data.get("title") or "").strip()
     if not title:
         raise ValidationError({"title": "Titel fehlt."})
     parent = node_or_404(request.user, request.data["parent"], WRITE) if request.data.get("parent") else None
     space = parent.space if parent else request.data.get("space") or Node.WIKI
     if space not in Node.SPACE_KINDS:
-        raise ValidationError({"space": "wiki oder karte"})
-    team_groups = network_team_groups(request.user) if parent is None and space == Node.KARTE else []
-    if parent is None and not can(request.user, WRITE) and not team_groups:
+        raise ValidationError({"space": "nur wiki"})
+    if parent is None and not can(request.user, WRITE):
         raise NotFound()
     validate_parent(kind, parent, space)
-    if parent is None and ("network" if space == Node.KARTE else "wiki") not in enabled(request.user):
+    if parent is None and "wiki" not in enabled(request.user):
         raise PermissionDenied("Diese Funktion ist für dein Team nicht aktiviert.")
     last = Node.objects.filter(parent=parent, space=space, deleted_at=None).order_by("-position").first()
     # Without the publish right new content starts as a draft, so only writers see it until someone publishes it.
     status = Node.PUBLISHED if kind in Node.CONTAINERS or can(request.user, PUBLISH, parent) else Node.DRAFT
-    node = Node.objects.create(parent=parent, kind=kind, space=space, title=title[:255], target=target,
+    node = Node.objects.create(parent=parent, kind=kind, space=space, title=title[:255],
                                position=(last.position + 1) if last else 0, status=status,
                                created_by=request.user, updated_by=request.user)
     if parent is None and not is_admin(request.user):
@@ -380,9 +352,6 @@ def node_create(request):
         for p in NodePermission.objects.filter(node=None, group__user=request.user):
             NodePermission.objects.create(node=node, group=p.group, can_read=p.can_read, can_write=p.can_write,
                                           can_publish=p.can_publish)
-        for read_group, write_group in team_groups:  # writers of a team with the network function get the new top level item for their team
-            NodePermission.objects.update_or_create(node=node, group=read_group, defaults=dict(can_read=True))
-            NodePermission.objects.update_or_create(node=node, group=write_group, defaults=dict(can_read=True, can_write=True, can_publish=True))
         node.never_public = True
         node.save(update_fields=["never_public"])
     audit.log(request, "create", node, kind=kind)
@@ -505,8 +474,9 @@ def page_content(request, node_id):
     if node.kind not in Node.REVISIONED:
         raise NotFound()
     content = request.data.get("content") or {}
-    if node.kind == Node.MAP and not isinstance(content.get("elements"), list):
-        raise ValidationError({"content": "Karte braucht eine Liste elements."})
+    if node.kind == Node.MAP:
+        from .maps import validate_mindmap
+        content = validate_mindmap(content)
     with transaction.atomic():
         node = Node.objects.select_for_update().get(pk=node.pk)
         if int(request.data.get("base_version", -1)) != node.version:
@@ -565,8 +535,10 @@ def _flags(p):
 @api_view(["GET", "PUT"])
 def node_permissions(request, node_id):
     """Group rights set directly on a node (PUT replaces them) plus what each group inherits from above."""
-    node = node_or_404(request.user, node_id, MANAGE)
-    from .shares import guard_receiver
+    node = node_or_404(request.user, node_id)
+    from .shares import can_set_rights, guard_receiver
+    if not can_set_rights(request.user, node):
+        raise PermissionDenied("Ordnerrechte setzen nur Teamleiter (für ihr Team) und Administratoren, unter Verwaltung › Rechte.")
     guard_receiver(request.user, node)
     groups = list(Group.objects.order_by("name"))
     if request.method == "PUT":

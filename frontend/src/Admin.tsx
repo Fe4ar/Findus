@@ -1,7 +1,8 @@
 import { ReactNode, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, ApiError, formatDate, formatSize, Me } from "./api";
+import { api, ApiError, formatDate, formatSize, Me, NodeDetail } from "./api";
 import { ask, confirmDialog, notify } from "./Dialog";
 import { Icon, IconName } from "./Icons";
+import { Rights } from "./Rights";
 import { tr, trs } from "./i18n";
 
 // Admin menu: side navigation with Benutzer, Teams, Rechte, Papierkorb, Protokoll and System.
@@ -13,6 +14,7 @@ export const SECTIONS: Section[] = [
   { id: "statistik", label: "Statistik", icon: "chart", show: (m) => !!m.is_admin || lead(m) },
   { id: "benutzer", label: "Benutzer", icon: "user", show: (m) => !!m.is_admin },
   { id: "teams", label: "Teams", icon: "users", show: (m) => !!m.is_admin || lead(m) },
+  { id: "rechte", label: "Rechte", icon: "lock", show: (m) => !!m.is_admin || lead(m) },
   { id: "papierkorb", label: "Papierkorb", icon: "trash", show: (m) => !!m.is_admin || !!m.teams?.some((t) => t.can_write) },
   { id: "protokoll", label: "Protokoll", icon: "clipboard", show: (m) => !!m.is_admin || lead(m) },
   { id: "system", label: "System", icon: "gear", show: (m) => !!m.is_admin },
@@ -64,6 +66,7 @@ export function Admin({ me, path, go }: { me: Me; path: string; go: (p: string) 
       {current.id === "statistik" && <Stats />}
       {current.id === "benutzer" && <Users go={go} me={me} />}
       {current.id === "teams" && <Teams me={me} go={go} />}
+      {current.id === "rechte" && <FolderRights />}
       {current.id === "papierkorb" && <Trash />}
       {current.id === "protokoll" && <Audit />}
       {current.id === "system" && <System />}
@@ -274,7 +277,6 @@ const FEATURE_LABELS: Record<string, [string, string]> = {
   wiki: ["Wiki", "Reiter Wiki, Seiten und Dateien der Teambereiche"],
   faq: ["FAQ", "öffentliche FAQ-Bereiche lesen und bearbeiten"],
   tasks: ["Aufgaben", "Reiter Aufgaben und „Meine Aufgaben“ auf der Übersicht"],
-  network: ["Netzwerk", "Reiter Netzwerk mit Karten und Netzplänen"],
   export: ["Export", "Download und Export als PDF oder Markdown"],
 };
 
@@ -330,7 +332,7 @@ function TeamDialog({ team, admin, onClose, onSaved, go }: { go: (p: string) => 
               <span><strong>{tr(label)}</strong><span className="muted"> {tr(hint)}</span></span>
             </label>
           ))}
-          <p className="muted">{tr("Aufgaben und Netzwerk sind aus, bis du sie hier für das Team freigibst. Wer in mehreren Teams ist, hat eine Funktion, sobald ein Team sie aktiviert. Admins haben immer alles. „Speichern“ wendet die Auswahl an.")}</p>
+          <p className="muted">{tr("Aufgaben sind aus, bis du sie hier für das Team freigibst. Wer in mehreren Teams ist, hat eine Funktion, sobald ein Team sie aktiviert. Admins haben immer alles. „Speichern“ wendet die Auswahl an.")}</p>
           <div className="actions"><span className="spacer" /><button className="primary" onClick={save}>{tr("Speichern")}</button></div>
         </fieldset>
       ) : <>
@@ -770,6 +772,60 @@ function MultiSelect({ label, placeholder, options, value, onChange, empty }: { 
           </ul>
         </div>
       )}
+    </div>
+  );
+}
+
+
+// Verwaltung › Rechte: pick a team (or area), walk its folder tree, set the group rights of one folder with the L/S/V table.
+interface RightsRoot { id: string; name: string; team: boolean }
+interface TreeRow { id: string; kind: string; title: string }
+function FolderBranch({ parent, depth, open, onPick, picked }: { parent: string; depth: number; open: boolean; onPick: (id: string) => void; picked: string | null }) {
+  const [rows, setRows] = useState<TreeRow[] | null>(null);
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  useEffect(() => { if (open && !rows) api<TreeRow[]>(`/api/tree?parent=${parent}`).then((r) => setRows(r.filter((x) => x.kind === "folder"))); }, [open, parent, rows]);
+  if (!open || !rows) return null;
+  return (
+    <ul className="rights-tree" style={{ paddingLeft: depth ? 16 : 0 }}>
+      {rows.map((r) => (
+        <li key={r.id}>
+          <button className="rights-pick" aria-pressed={picked === r.id} onClick={() => { onPick(r.id); setExpanded({ ...expanded, [r.id]: !expanded[r.id] }); }}>
+            <Icon name="folder" size={14} /> {r.title}
+          </button>
+          <FolderBranch parent={r.id} depth={depth + 1} open={!!expanded[r.id]} onPick={onPick} picked={picked} />
+        </li>
+      ))}
+      {rows.length === 0 && depth === 0 && <li className="muted">{tr("Keine Ordner.")}</li>}
+    </ul>
+  );
+}
+
+function FolderRights() {
+  const [roots, setRoots] = useState<RightsRoot[] | null>(null);
+  const [root, setRoot] = useState<string>("");
+  const [picked, setPicked] = useState<string | null>(null);
+  const [node, setNode] = useState<NodeDetail | null>(null);
+  useEffect(() => { api<RightsRoot[]>("/api/admin/rights-roots").then((r) => { setRoots(r); if (r[0]) setRoot(r[0].id); }); }, []);
+  useEffect(() => { setNode(null); if (picked) api<NodeDetail>(`/api/nodes/${picked}`).then(setNode); }, [picked]);
+  if (!roots) return <p className="muted">{tr("Lade …")}</p>;
+  if (!roots.length) return <p className="muted">{tr("Keine Bereiche.")}</p>;
+  return (
+    <div className="rights-admin">
+      <p className="muted">{tr("Gruppenrechte für Ordner. Teamleiter setzen sie für die Ordner ihres Teams, Administratoren überall.")}</p>
+      <label>{tr("Team / Bereich")}
+        <select value={root} onChange={(e) => { setRoot(e.target.value); setPicked(null); }}>
+          {roots.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+        </select>
+      </label>
+      <div className="rights-cols">
+        <div>
+          <button className="rights-pick" aria-pressed={picked === root} onClick={() => setPicked(root)}><Icon name="folder" size={14} /> {roots.find((r) => r.id === root)?.name}</button>
+          {root && <FolderBranch key={root} parent={root} depth={0} open onPick={setPicked} picked={picked} />}
+        </div>
+        <div>
+          {!picked ? <p className="muted">{tr("Ordner links wählen.")}</p> : node ? (<><h3>{node.title}</h3><Rights key={node.id} node={node} onSaved={setNode} /></>) : <p className="muted">{tr("Lade …")}</p>}
+        </div>
+      </div>
     </div>
   );
 }

@@ -49,6 +49,17 @@ def can_share(user, node):
     return team.share_by_members and TeamMember.objects.filter(team=team, user=user).exists() and can(user, "read", node)
 
 
+def can_set_rights(user, node):
+    """Group rights (L/S/V/R table) on an area or folder: admins, and the leaders of the team that owns the area. The R flag stays
+    stored but gives nobody else this power; private areas have no group rights."""
+    if node.kind not in (Node.AREA, Node.FOLDER) or node.space != Node.WIKI or not user.is_authenticated or is_private(node):
+        return False
+    if is_admin(user):
+        return True
+    team = owner_team(node)
+    return team is not None and led(user).filter(pk=team.pk).exists()
+
+
 def may_grant_edit(user, node):
     """Leaders and admins hand out edit rights, a private folder's owner too; a member can only pass on what they could do themselves."""
     if is_private(node):

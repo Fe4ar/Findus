@@ -1,6 +1,5 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { api, Kind } from "./api";
-import { navigate } from "./Karte";
 import { wantsNewTab } from "./Tabs";
 import { tr } from "./i18n";
 
@@ -61,10 +60,8 @@ export function Search({ onSelect, onOpenTab, teams = [], hasPrivate = false }: 
   const go = (h: Hit, newTab = false) => {
     setHits(null);
     setQ("");
-    // map hits carry the query, so the map selects the matching element
-    const path = h.kind === "map" ? `/netzwerk/${h.id}?q=${encodeURIComponent(q)}` : h.kind === "link" ? `/netzwerk/${h.id}` : `/n/${h.id}`;
+    const path = `/n/${h.id}`;
     if (newTab && onOpenTab) onOpenTab(path);
-    else if (h.kind === "map" || h.kind === "link") navigate(path);
     else onSelect(h.id);
   };
 
