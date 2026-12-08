@@ -2846,3 +2846,142 @@ def test_network_data_migration_deletes_everything_and_is_irreversible(admin, db
     from django.db.migrations.operations.special import RunPython
     op = [o for o in mig.Migration.operations if isinstance(o, RunPython)][0]
     assert op.reversible is False
+
+
+# --- map import / export (0.9.13) ---------------------------------------------------------------------------------
+def _upload_map(c, folder, name, data):
+    from django.core.cache import cache
+    from django.core.files.uploadedfile import SimpleUploadedFile
+    cache.clear()  # the shared "expensive" rate limit must not make unrelated tests flaky
+    return c.post(f"/api/nodes/{folder}/import-map", {"file": SimpleUploadedFile(name, data)}, format="multipart")
+
+
+def _zipb(**members):
+    import io, zipfile
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w", zipfile.ZIP_DEFLATED) as z:
+        for n, d in members.items():
+            z.writestr(n.replace("__", "."), d)
+    return b.getvalue()
+
+
+MM = b"""<map version="1.0.1"><node ID="ID_1" TEXT="Server"><node ID="ID_2" TEXT="Proxmox" LINK="https://pve.example.lan:8006" COLOR="#ff6600" POSITION="left"><icon BUILTIN="password"/>
+<node ID="ID_3" TEXT="pve1" FOLDED="true"><node TEXT="VM 104"/></node></node>
+<node ID="ID_4" TEXT="Datei" LINK="file:///c:/doku.doc"/><node ID="ID_5" TEXT="Mail" LINK="mailto:a@example.org"><arrowlink DESTINATION="ID_2"/></node>
+<node ID="ID_6" TEXT="Skript" LINK="javascript:alert(1)"/></node></map>"""
+
+
+def _check_mm_like(r, title="Server"):
+    assert r.status_code == 201, r.content
+    d = r.json()
+    root = d["node"]["content"]["root"]
+    return d, root
+
+
+def test_import_freemind(admin, db):
+    folder = create(admin, "folder", "F", create(admin, "area", "IT"))
+    r = _upload_map(admin, folder, "server.mm", MM)
+    d, root = _check_mm_like(r)
+    assert d["node"]["title"] == "Server" and d["node"]["kind"] == "map"
+    kids = {k["title"]: k for k in root["children"]}
+    assert kids["Proxmox"]["link"] == {"type": "web", "url": "https://pve.example.lan:8006"} and kids["Proxmox"]["color"] == "orange" and kids["Proxmox"]["icon"] == "lock"
+    assert kids["Proxmox"]["side"] == "l" and kids["Proxmox"]["children"][0]["collapsed"] is True
+    assert "link" not in kids["Datei"] and "link" not in kids["Mail"] and "link" not in kids["Skript"]  # only http(s) links survive
+    assert d["node"]["content"]["cross"] == [{"from": kids["Mail"]["id"], "to": kids["Proxmox"]["id"], "label": "siehe auch"}]
+    notes = " ".join(d["notes"])
+    assert "Datei-Links" in notes and "E-Mail-Links" in notes and "anderen Formaten" in notes
+    assert admin.get(f"/api/nodes/{d['node']['id']}/history").json()[0]["comment"].startswith("Import:")
+
+
+def test_import_xmind_json_and_legacy_xml_and_mindmanager(admin, db):
+    folder = create(admin, "folder", "F", create(admin, "area", "IT"))
+    zen = [{"rootTopic": {"id": "t0", "title": "Netz", "children": {"attached": [
+        {"id": "t1", "title": "VLAN 10", "href": "https://sw.example.lan", "markers": [{"markerId": "mail"}], "branch": "folded", "children": {"attached": [{"id": "t2", "title": "Server"}]}},
+        {"id": "t3", "title": "VLAN 20", "href": "file:///x"}]}}, "relationships": [{"end1Id": "t2", "end2Id": "t3", "title": "Route"}]}]
+    import json
+    d, root = _check_mm_like(_upload_map(admin, folder, "netz.xmind", _zipb(content__json=json.dumps(zen))))
+    kids = {k["title"]: k for k in root["children"]}
+    assert kids["VLAN 10"]["link"]["url"] == "https://sw.example.lan" and kids["VLAN 10"]["icon"] == "mail" and kids["VLAN 10"]["collapsed"] and "link" not in kids["VLAN 20"]
+    assert d["node"]["content"]["cross"][0]["label"] == "Route"
+    legacy = b"""<?xml version="1.0"?><xmap-content xmlns="urn:xmind:xmap:xmlns:content:2.0" xmlns:xlink="http://www.w3.org/1999/xlink"><sheet id="s"><topic id="a"><title>Alt</title>
+      <children><topics type="attached"><topic id="b" xlink:href="https://alt.example.lan"><title>Kind</title></topic><topic id="c"><title>Zwei</title></topic></topics></children></topic>
+      <relationships><relationship end1="b" end2="c"><title>x</title></relationship></relationships></sheet></xmap-content>"""
+    d, root = _check_mm_like(_upload_map(admin, folder, "alt.xmind", _zipb(content__xml=legacy)))
+    assert root["title"] == "Alt" and root["children"][0]["link"]["url"] == "https://alt.example.lan" and len(d["node"]["content"]["cross"]) == 1
+    mm = b"""<?xml version="1.0"?><ap:Map xmlns:ap="http://schemas.mindjet.com/MindManager/Application/2003"><ap:OneTopic><ap:Topic OId="o1"><ap:Text PlainText="Basis"/>
+      <ap:SubTopics><ap:Topic OId="o2"><ap:Text PlainText="Plattform"/><ap:Hyperlink Url="https://p.example.lan"/></ap:Topic><ap:Topic OId="o3"><ap:Text PlainText="Storage"/></ap:Topic></ap:SubTopics></ap:Topic></ap:OneTopic></ap:Map>"""
+    d, root = _check_mm_like(_upload_map(admin, folder, "basis.mmap", _zipb(Document__xml=mm)))
+    assert root["title"] == "Basis" and [k["title"] for k in root["children"]] == ["Plattform", "Storage"] and root["children"][0]["link"]["url"] == "https://p.example.lan"
+    assert {k["side"] for k in root["children"]} == {"l", "r"}  # no side hints: balanced
+
+
+def test_import_export_findus_json_roundtrip_and_missing_links(admin, db):
+    area = create(admin, "area", "IT")
+    folder = create(admin, "folder", "F", area)
+    page = create(admin, "page", "Seite", folder)
+    m = create(admin, "map", "Original", folder)
+    content = _mm(); content["root"]["children"][0]["children"][0]["link"] = {"type": "page", "target": page, "title": "Seite"}
+    content["root"]["children"][1]["link"] = {"type": "page", "target": "11111111-2222-3333-4444-555555555555", "title": "Weg"}
+    content["root"]["children"][0]["collapsed"] = True
+    assert admin.put(f"/api/pages/{m}/content", {"content": content, "base_version": 1}, format="json").status_code == 200
+    r = admin.get(f"/api/nodes/{m}/export-map")
+    assert r.status_code == 200 and "attachment" in r["Content-Disposition"] and r["Content-Disposition"].endswith('.findus-map.json"')
+    body = r.content
+    import json
+    d = json.loads(body)
+    assert d["format"] == "findus-map" and d["version"] == 1 and d["title"] == "Original" and d["root"]["children"][0]["collapsed"] is True
+    other = create(admin, "folder", "Ziel", area)
+    r = _upload_map(admin, other, "Original.findus-map.json", body)
+    assert r.status_code == 201, r.content
+    new = r.json()["node"]["content"]
+    assert new["cross"] == content["cross"] and new["root"]["children"][0]["children"][0]["link"]["target"] == page and new["root"]["children"][0]["collapsed"] is True
+    assert "link" not in new["root"]["children"][1] and any("interne Findus-Links" in n for n in r.json()["notes"])
+    # newer format versions and foreign JSON are refused
+    d["version"] = 99
+    assert _upload_map(admin, other, "x.json", json.dumps(d).encode()).status_code == 400
+    assert _upload_map(admin, other, "x.json", b'{"a": 1}').status_code == 400
+    # a link target the importing user may not read is dropped as well
+    lead, lc = _member("ida"); team = _team(admin, "Imp", lead)
+    tf = create(lc, "folder", "T", team["area"])
+    secret = create(admin, "page", "Geheim", area)
+    d["version"] = 1; d["root"]["children"][0]["link"] = {"type": "page", "target": secret}
+    r = _upload_map(lc, tf, "g.json", json.dumps(d).encode())
+    assert r.status_code == 201 and "link" not in r.json()["node"]["content"]["root"]["children"][0]
+
+
+def test_import_refuses_xxe_bombs_oversize_and_unknown_formats(admin, db):
+    folder = create(admin, "folder", "F", create(admin, "area", "IT"))
+    xxe = b'<?xml version="1.0"?><!DOCTYPE m [<!ENTITY x SYSTEM "file:///etc/passwd">]><map><node TEXT="&x;"/></map>'
+    assert _upload_map(admin, folder, "x.mm", xxe).status_code == 400
+    laughs = b'<?xml version="1.0"?><!DOCTYPE l [<!ENTITY a "aaaaaaaaaa"><!ENTITY b "&a;&a;&a;&a;&a;&a;&a;&a;">]><map><node TEXT="&b;"/></map>'
+    assert _upload_map(admin, folder, "l.mm", laughs).status_code == 400
+    bomb = _zipb(content__json="0" * (25 * 1024 * 1024))
+    assert len(bomb) < 200_000
+    assert _upload_map(admin, folder, "b.xmind", bomb).status_code == 400
+    assert _upload_map(admin, folder, "big.mm", b"<map><node TEXT='x'/></map>" + b" " * (6 * 1024 * 1024)).status_code == 400
+    assert _upload_map(admin, folder, "x.txt", b"hi").status_code == 400
+    assert _upload_map(admin, folder, "x.xmind", b"not a zip").status_code == 400
+    assert _upload_map(admin, folder, "x.xmind", _zipb(foo__txt="x")).status_code == 400
+    assert APIClient().post(f"/api/nodes/{folder}/import-map").status_code in (401, 403, 404)
+    from .models import Node
+    assert not Node.objects.filter(kind="map").exists()  # nothing was created by any refused upload
+
+
+def test_import_enforces_node_and_depth_limits(admin, db):
+    folder = create(admin, "folder", "F", create(admin, "area", "IT"))
+    wide = b"<map><node TEXT='r'>" + b"".join(b"<node TEXT='k%d'/>" % i for i in range(1700)) + b"</node></map>"
+    r = _upload_map(admin, folder, "wide.mm", wide)
+    assert r.status_code == 201 and r.json()["nodes"] == 1500 and any("weggelassen" in n for n in r.json()["notes"])
+    deep = b"<map>" + b"<node TEXT='x'>" * 45 + b"</node>" * 45 + b"</map>"
+    r = _upload_map(admin, folder, "deep.mm", deep)
+    assert r.status_code == 201 and r.json()["nodes"] == 31 and any("weggelassen" in n for n in r.json()["notes"])
+
+
+def test_import_needs_write_right_in_the_folder(admin, db):
+    lead, lc = _member("ivo"); plain, pc = _member("ina2")
+    team = _team(admin, "Imp2", lead, [(plain, False)])  # plain only reads
+    f = create(lc, "folder", "F", team["area"])
+    assert _upload_map(lc, f, "a.mm", MM).status_code == 201
+    assert _upload_map(pc, f, "a.mm", MM).status_code == 403
+    outsider, oc = _member("otto2")
+    assert _upload_map(oc, f, "a.mm", MM).status_code in (403, 404)

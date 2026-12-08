@@ -2,6 +2,10 @@
 
 All notable changes, newest first. Format after [Keep a Changelog](https://keepachangelog.com), versions follow [SemVer](https://semver.org).
 
+## [0.9.13] - 2026-12-08
+
+Maps: drag and drop of boxes (onto a box = sub box, above/below = order, free canvas = other side), search inside a map, export as Findus JSON and import from Findus JSON, FreeMind/Freeplane (.mm), XMind (.xmind) and MindManager (.mmap). Fix: the red Delete button in the map editor was unreadable in the dark theme. New dependency: defusedxml (safe XML parsing for the imports).
+
 ## [0.9.12] - 2026-12-08
 
 **Warning: this update permanently deletes all network data.** The Netzwerk tab is removed; network plans, devices, cables and the network folder tree are deleted by migration 0038 and cannot be restored. Back up (`scripts/backup.sh`) or export before updating. Wiki content is untouched.

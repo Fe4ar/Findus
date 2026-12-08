@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { api, ApiError, navigate, NodeDetail } from "./api";
 import { notify } from "./Dialog";
 import { LinkPicker } from "./LinkPicker";
@@ -99,11 +99,54 @@ function layout(root: Box) {
   return { pos, W: cx + rs.w / 2 + wR + 90, H };
 }
 
+// ---- drag and drop logic (pure) ----
+type Drop = { kind: "into" | "before" | "after"; id: string } | { kind: "side"; side: "l" | "r" };
+
+/** What a drop at (x, y) would do. Boxes of the dragged subtree are barred (no cycles); free canvas left or right of the centre moves a branch to that side. */
+function findDrop(pos: Map<string, Pos>, root: Box, barred: Set<string>, x: number, y: number): Drop | null {
+  for (const p of pos.values()) {
+    if (x < p.x - 6 || x > p.x + p.w + 6 || y < p.y - p.h / 2 - 6 || y > p.y + p.h / 2 + 6) continue;
+    if (barred.has(p.box.id)) return null; // over the box itself or its own branch: nothing to drop on
+    if (p.depth === 0) return { kind: "into", id: p.box.id };
+    const rel = (y - (p.y - p.h / 2)) / p.h;
+    return { kind: rel < 0.28 ? "before" : rel > 0.72 ? "after" : "into", id: p.box.id };
+  }
+  const r = pos.get(root.id)!;
+  if (!pos.size) return null;
+  return { kind: "side", side: x < r.x + r.w / 2 ? "l" : "r" };
+}
+
+/** Moves box `id` as the drop says (mutates the cloned content). Keeps ids, so cross links stay; refuses to move the centre or into its own subtree. */
+function applyDrop(c: MapContent, id: string, d: Drop) {
+  const h = findBox(c.root, id);
+  if (!h?.parent) return;
+  const inside = new Set<string>(); walk(h.box, (b) => inside.add(b.id));
+  if ("id" in d && inside.has(d.id)) return;
+  const detach = () => { h.parent!.children = h.parent!.children.filter((b) => b.id !== id); };
+  if (d.kind === "side") {
+    detach(); h.box.side = d.side; c.root.children.push(h.box);
+    return;
+  }
+  const t = findBox(c.root, d.id);
+  if (!t) return;
+  if (d.kind === "into") {
+    detach(); t.box.collapsed = false;
+    if (t.depth === 0) h.box.side = h.box.side ?? "r"; else delete h.box.side;
+    t.box.children.push(h.box);
+    return;
+  }
+  if (!t.parent) return;
+  detach();
+  const sibs = t.parent.children, i = sibs.findIndex((b) => b.id === d.id);
+  if (t.depth === 1) h.box.side = t.box.side === "l" ? "l" : "r"; else delete h.box.side;
+  sibs.splice(d.kind === "before" ? i : i + 1, 0, h.box);
+}
+
 function Ico({ d, x, y, s = 0.67, cls }: { d: string; x: number; y: number; s?: number; cls?: string }) {
   return <path d={d} className={cls} transform={`translate(${x},${y}) scale(${s})`} fill="none" strokeWidth={1.7 / s} strokeLinecap="round" strokeLinejoin="round" />;
 }
 
-export function MindmapView({ node, onSaved }: { node: NodeDetail; onSaved: (n: NodeDetail) => void }) {
+export function MindmapView({ node, onSaved, canExport = true }: { node: NodeDetail; onSaved: (n: NodeDetail) => void; canExport?: boolean }) {
   const canWrite = node.permissions.write;
   const [content, setContent] = useState<MapContent>(() => fromNode(node));
   const [editing, setEditing] = useState(false);
@@ -113,6 +156,13 @@ export function MindmapView({ node, onSaved }: { node: NodeDetail; onSaved: (n: 
   const [saving, setSaving] = useState(false);
   const [picker, setPicker] = useState(false);
   const [tip, setTip] = useState<{ x: number; y: number; text: string } | null>(null);
+  const [drag, setDrag] = useState<{ id: string; x: number; y: number; dx: number; dy: number } | null>(null);
+  const [drop, setDrop] = useState<Drop | null>(null);
+  const svgRef = useRef<SVGSVGElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+  const [query, setQuery] = useState(""); // search state lives only here: it is never saved
+  const [cur, setCur] = useState(0);
+  const justDragged = useRef(false);
   const wrap = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(900);
   useDirty(editing && dirty);
@@ -127,7 +177,37 @@ export function MindmapView({ node, onSaved }: { node: NodeDetail; onSaved: (n: 
     return () => ro.disconnect();
   }, []);
 
-  const { pos, W, H } = useMemo(() => layout(content.root), [content]);
+  // ---- search: titles and link targets of all boxes, folded ones included ----
+  const q = query.trim().toLowerCase();
+  const matches = useMemo(() => {
+    const out: string[] = [];
+    if (q) walk(content.root, (b) => { if ([b.title, b.link?.type === "web" ? b.link.url : b.link?.title].join("\n").toLowerCase().includes(q)) out.push(b.id); });
+    return out;
+  }, [content, q]);
+  // with hits: fold everything, then open only the branches that lead from the centre to a hit (a display state, content stays untouched)
+  const view = useMemo(() => {
+    if (!matches.length) return content;
+    const c = clone(content), hit = new Set(matches), open = new Set<string>();
+    const mark = (b: Box): boolean => { let has = false; for (const k of b.children) if (mark(k)) has = true; if (has) open.add(b.id); return has || hit.has(b.id); };
+    mark(c.root);
+    walk(c.root, (b) => { b.collapsed = b.children.length > 0 && !open.has(b.id); });
+    return c;
+  }, [content, matches]);
+  useEffect(() => setCur(0), [q]);
+  const { pos, W, H } = useMemo(() => layout(view.root), [view]);
+  useEffect(() => { // bring the current hit into view
+    const p = matches.length ? pos.get(matches[Math.min(cur, matches.length - 1)]) : null, cv = wrap.current;
+    if (p && cv) cv.scrollTo({ left: Math.max(0, (p.x + p.w / 2) * zoom - cv.clientWidth / 2), top: Math.max(0, p.y * zoom - cv.clientHeight / 2), behavior: "smooth" });
+  }, [cur, matches, pos]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { // "/" and Ctrl+F jump into the map search
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null, typing = !!t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName) || t.isContentEditable);
+      if ((e.key === "f" && (e.ctrlKey || e.metaKey)) || (e.key === "/" && !typing && !e.ctrlKey && !e.metaKey)) { e.preventDefault(); searchRef.current?.focus(); searchRef.current?.select(); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+  const step = (d: number) => matches.length && setCur((c) => (c + d + matches.length) % matches.length);
   const zoom = fit ? Math.max(0.75, Math.min(1, (width - 24) / W)) : 1;
   const selected = findBox(content.root, sel);
 
@@ -168,18 +248,57 @@ export function MindmapView({ node, onSaved }: { node: NodeDetail; onSaved: (n: 
     });
   }
   function moveUnder(id: string, destId: string) {
-    change((c) => {
-      const h = findBox(c.root, id), d = findBox(c.root, destId);
-      if (!h?.parent || !d) return;
-      h.parent.children = h.parent.children.filter((b) => b.id !== id);
-      d.box.collapsed = false;
-      if (d.depth === 0) h.box.side = "r"; else delete h.box.side;
-      d.box.children.push(h.box);
-    });
+    change((c) => { applyDrop(c, id, { kind: "into", id: destId }); });
+  }
+
+  // ---- drag and drop (mouse, pen and touch share pointer events) ----
+  const svgPoint = (clientX: number, clientY: number) => {
+    const r = svgRef.current!.getBoundingClientRect();
+    return { x: (clientX - r.left) / zoom, y: (clientY - r.top) / zoom };
+  };
+  function startDrag(e: ReactPointerEvent, b: Box, p: Pos) {
+    if (!editing || e.button > 0 || p.depth === 0) return;
+    const start = svgPoint(e.clientX, e.clientY);
+    const sx = e.clientX, sy = e.clientY;
+    let moving = false;
+    const posNow = pos; // layout at the start; the dragged box keeps its place until the drop
+    const barred = new Set<string>(); walk(b, (x) => barred.add(x.id));
+    const onMove = (ev: PointerEvent) => {
+      if (!moving && Math.hypot(ev.clientX - sx, ev.clientY - sy) < 6) return;
+      if (!moving) { moving = true; setSel(b.id); setTip(null); }
+      ev.preventDefault();
+      const pt = svgPoint(ev.clientX, ev.clientY);
+      setDrag({ id: b.id, x: pt.x, y: pt.y, dx: start.x - p.x, dy: start.y - (p.y - p.h / 2) });
+      setDrop(findDrop(posNow, content.root, barred, pt.x, pt.y));
+      const cv = wrap.current;
+      if (cv) { // scroll the canvas when the pointer nears its edge
+        const r = cv.getBoundingClientRect();
+        cv.scrollLeft += ev.clientX > r.right - 36 ? 18 : ev.clientX < r.left + 36 ? -18 : 0;
+        cv.scrollTop += ev.clientY > r.bottom - 36 ? 18 : ev.clientY < r.top + 36 ? -18 : 0;
+      }
+    };
+    const end = (ev: PointerEvent) => {
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
+      if (moving) {
+        justDragged.current = true; setTimeout(() => { justDragged.current = false; }, 0);
+        if (ev.type === "pointerup") {
+          const pt = svgPoint(ev.clientX, ev.clientY);
+          const d = findDrop(posNow, content.root, barred, pt.x, pt.y);
+          if (d) change((c) => { applyDrop(c, b.id, d); });
+        }
+      }
+      setDrag(null); setDrop(null);
+    };
+    window.addEventListener("pointermove", onMove, { passive: false });
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
   }
 
   // folding is a view setting: while only looking it changes nothing that needs saving
   function toggleCollapse(id: string) {
+    if (matches.length) return; // while a search folds the map for display, folding by hand would be confusing
     if (editing) return edit(id, (x) => { x.collapsed = !x.collapsed; });
     setContent((prev) => { const c = clone(prev); const h = findBox(c.root, id); if (h) h.box.collapsed = !h.box.collapsed; return c; });
   }
@@ -217,19 +336,20 @@ export function MindmapView({ node, onSaved }: { node: NodeDetail; onSaved: (n: 
   };
 
   const links: JSX.Element[] = [], boxes: JSX.Element[] = [];
-  walk(content.root, (b, parent) => {
+  walk(view.root, (b, parent) => {
     const p = pos.get(b.id);
     if (!p) return;
     // hidden below a collapsed box
     let hidden = false;
-    for (let a = parent; a; a = findBox(content.root, a.id)?.parent ?? null) if (a.collapsed) hidden = true;
+    for (let a = parent; a; a = findBox(view.root, a.id)?.parent ?? null) if (a.collapsed) hidden = true;
     if (hidden) return;
     if (parent && pos.get(parent.id)) links.push(<path key={`l${b.id}`} className="mm-link" d={curve(pos.get(parent.id)!, p)} />);
     const isSel = sel === b.id;
     const ix = b.icon ? 24 : 0;
     boxes.push(
-      <g key={b.id} className={`mm-node${p.depth === 0 ? " root" : ""}${p.depth === 1 ? " l1" : ""}${isSel ? " sel" : ""}${b.link ? " has-link" : ""}`} data-c={b.color ?? ""}
-        transform={`translate(${p.x},${p.y - p.h / 2})`} onClick={(e) => { e.stopPropagation(); open(b); }}
+      <g key={b.id} className={`mm-node${matches.includes(b.id) ? (matches[cur] === b.id ? " hit hit-cur" : " hit") : ""}${drag?.id === b.id ? " dragging" : ""}${p.depth === 0 ? " root" : ""}${p.depth === 1 ? " l1" : ""}${isSel ? " sel" : ""}${b.link ? " has-link" : ""}`} data-c={b.color ?? ""}
+        transform={`translate(${p.x},${p.y - p.h / 2})`} onClick={(e) => { e.stopPropagation(); if (justDragged.current) return; open(b); }}
+        onPointerDown={(e) => startDrag(e, b, p)}
         onMouseMove={(e) => { const r = wrap.current!.getBoundingClientRect(); setTip({ x: e.clientX - r.left + wrap.current!.scrollLeft + 14, y: e.clientY - r.top + wrap.current!.scrollTop + 16, text: editing ? tr("Klick wählt den Knoten zum Bearbeiten") : linkText(b) || (b.children.length ? tr("Klick klappt Unterknoten ein oder aus") : "") }); }}
         onMouseLeave={() => setTip(null)}>
         <rect className="mm-box" width={p.w} height={p.h} rx={p.depth === 0 ? 10 : 8} />
@@ -267,6 +387,23 @@ export function MindmapView({ node, onSaved }: { node: NodeDetail; onSaved: (n: 
     );
   });
 
+  // drop target highlight: a ring around the box (becomes its child), a line above or below it (becomes its sibling), or a half of the canvas (side of the centre)
+  const dt = drop && drop.kind !== "side" ? pos.get(drop.id) : null;
+  const rootPos = pos.get(content.root.id)!;
+  const dropMarker = !drag || !drop ? null : drop.kind === "side" ? (
+    <rect className="mm-drop-side" x={drop.side === "r" ? rootPos.x + rootPos.w / 2 : 0} y={0} width={drop.side === "r" ? W - rootPos.x - rootPos.w / 2 : rootPos.x + rootPos.w / 2} height={H} />
+  ) : !dt ? null : drop.kind === "into" ? (
+    <rect className="mm-drop-into" x={dt.x - 4} y={dt.y - dt.h / 2 - 4} width={dt.w + 8} height={dt.h + 8} rx={11} />
+  ) : (
+    <rect className="mm-drop-line" x={dt.x} y={(drop.kind === "before" ? dt.y - dt.h / 2 - GAP / 2 : dt.y + dt.h / 2 + GAP / 2) - 2} width={dt.w} height={4} rx={2} />
+  );
+  const dragged = drag ? pos.get(drag.id) : null;
+  const ghost = drag && dragged ? (
+    <g className="mm-ghost" data-c={dragged.box.color ?? ""} transform={`translate(${drag.x - drag.dx},${drag.y - drag.dy})`} pointerEvents="none">
+      <rect className="mm-box" width={dragged.w} height={dragged.h} rx={8} /><text x={13} y={dragged.h / 2}>{dragged.box.title}</text>
+    </g>
+  ) : null;
+
   const allBoxes: Box[] = []; walk(content.root, (b) => allBoxes.push(b));
   const desc = (id: string) => { const ids = new Set<string>(); const h = findBox(content.root, id); if (h) walk(h.box, (b) => ids.add(b.id)); return ids; };
 
@@ -277,15 +414,29 @@ export function MindmapView({ node, onSaved }: { node: NodeDetail; onSaved: (n: 
         <div className="page-actions">
           {!editing && canWrite && <button className="primary" onClick={() => setEditing(true)}>{tr("Bearbeiten")}</button>}
           {editing && <><button onClick={discard} disabled={saving}>{tr("Verwerfen")}</button><button className="primary" onClick={save} disabled={saving || !dirty}>{saving ? tr("Speichere …") : tr("Speichern")}</button></>}
+          <span className="mm-search">
+            <input ref={searchRef} type="search" value={query} placeholder={tr("In der Karte suchen …")} aria-label={tr("In der Karte suchen")}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") { setQuery(""); e.currentTarget.blur(); }
+                else if (e.key === "Enter" || e.key === "ArrowDown") { e.preventDefault(); step(e.shiftKey ? -1 : 1); }
+                else if (e.key === "ArrowUp") { e.preventDefault(); step(-1); }
+              }} />
+            {q && <span className="mm-count" aria-live="polite">{matches.length ? `${Math.min(cur, matches.length - 1) + 1}/${matches.length}` : "0/0"}</span>}
+            {q && <button type="button" aria-label={tr("Vorheriger Treffer")} title={tr("Vorheriger Treffer")} disabled={!matches.length} onClick={() => step(-1)}>↑</button>}
+            {q && <button type="button" aria-label={tr("Nächster Treffer")} title={tr("Nächster Treffer")} disabled={!matches.length} onClick={() => step(1)}>↓</button>}
+            {q && <button type="button" aria-label={tr("Suche leeren")} title={tr("Suche leeren")} onClick={() => setQuery("")}>✕</button>}
+          </span>
+          {!editing && canExport && <a className="button" href={`/api/nodes/${node.id}/export-map`} download>{tr("Exportieren (.json)")}</a>}
           <button onClick={() => setFit(!fit)} title={tr("Zwischen Einpassen und 100 % wechseln")}>{fit ? "100 %" : tr("Einpassen")}</button>
         </div>
       </header>
       <div className="mm-stage">
         <div className="mm-col">
-        <div className="mm-canvas" ref={wrap} onClick={() => editing && setSel(null)}>
-          <svg width={W * zoom} height={H * zoom} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={node.title}>
+        <div className={`mm-canvas${editing ? " editing" : ""}${drag ? " is-dragging" : ""}`} ref={wrap} onClick={() => editing && setSel(null)}>
+          <svg ref={svgRef} width={W * zoom} height={H * zoom} viewBox={`0 0 ${W} ${H}`} role="img" aria-label={node.title}>
             <defs><marker id="mm-arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" /></marker></defs>
-            <g>{links}</g><g>{arrows}</g><g>{boxes}</g>
+            <g>{links}</g><g>{arrows}</g><g>{boxes}</g>{dropMarker}{ghost}
           </svg>
           {tip && tip.text && <div className="mm-tip" style={{ left: tip.x, top: tip.y }}>{tip.text}</div>}
         </div>

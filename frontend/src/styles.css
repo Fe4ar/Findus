@@ -1147,4 +1147,24 @@ body.side-dragging { cursor: col-resize; user-select: none; }
 .mm-cross-list { list-style: none; margin: 0; padding: 0; font-size: 0.85rem; }
 .mm-cross-list li { display: flex; justify-content: space-between; align-items: center; padding: 2px 0; border-bottom: 1px solid var(--border); }
 .mm-cross-list button { border: 0; background: none; color: var(--danger); padding: 0 4px; }
-.mm-panel .danger { color: var(--danger); border-color: var(--danger); }
+/* outline style: the global button.danger is solid red with white text, unreadable on the light red of the dark theme */
+.mm-panel button.danger { background: transparent; color: var(--danger); border-color: var(--danger); }
+.mm-panel button.danger:hover { background: color-mix(in srgb, var(--danger) 16%, transparent); }
+
+/* drag and drop in the map editor */
+.mm-canvas.editing .mm-node:not(.root) { touch-action: none; cursor: grab; }
+.mm-canvas.is-dragging, .mm-canvas.is-dragging .mm-node { cursor: grabbing; user-select: none; }
+.mm-node.dragging { opacity: 0.35; }
+.mm-ghost .mm-box { fill: color-mix(in srgb, var(--accent) 22%, var(--surface)); stroke: var(--accent); stroke-width: 2; stroke-dasharray: 5 3; opacity: 0.92; }
+.mm-ghost text { fill: var(--fg); font: 600 13px var(--font); dominant-baseline: central; }
+.mm-drop-into { fill: color-mix(in srgb, var(--accent) 14%, transparent); stroke: var(--accent); stroke-width: 3; }
+.mm-drop-line { fill: var(--accent); }
+.mm-drop-side { fill: color-mix(in srgb, var(--accent) 9%, transparent); stroke: var(--accent); stroke-width: 1.5; stroke-dasharray: 8 6; }
+
+/* search in a map */
+.mm-search { display: inline-flex; align-items: center; gap: 4px; }
+.mm-search input { width: 12rem; }
+.mm-search button { padding: 0.2rem 0.5rem; }
+.mm-count { font-size: 0.8rem; color: var(--muted); min-width: 2.2rem; text-align: center; }
+.mm-node.hit .mm-box { stroke: #f2c14e; stroke-width: 2.6; filter: drop-shadow(0 0 6px #f2c14e); }
+.mm-node.hit-cur .mm-box { stroke: var(--accent); stroke-width: 3.4; filter: drop-shadow(0 0 9px var(--accent)); }

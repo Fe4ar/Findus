@@ -3,6 +3,7 @@ import { api, ApiError, formatDate, formatSize, Kind, NodeDetail, NodeSummary } 
 import { ask, confirmDialog, notify } from "./Dialog";
 import { Icon } from "./Icons";
 import { ImportDialog } from "./Import";
+import { MapImportDialog } from "./MapImport";
 import { uploadFile } from "./FileView";
 import { KindIcon, exportFolder } from "./Tree";
 import { ShareDialog } from "./Share";
@@ -35,6 +36,7 @@ export function Explorer({ node, onSelect, onChanged, onTree, canExport = false,
   const [over, setOver] = useState<string | null>(null); // drop target (row id or breadcrumb id)
   const [menu, setMenu] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [mapImport, setMapImport] = useState(false);
   const [busy, setBusy] = useState(false);
   const [ctx, setCtx] = useState<{ x: number; y: number; row: Row | null } | null>(null); // right-click menu (row = null: empty area)
   const [sharing, setSharing] = useState<Row | null>(null);
@@ -246,6 +248,7 @@ export function Explorer({ node, onSelect, onChanged, onTree, canExport = false,
                 <li><button role="menuitem" onClick={() => void create("map")}>{tr("Karte")}</button></li>
                 <li><label role="menuitem" className="menu-label">{busy ? tr("Lade hoch …") : tr("Datei hochladen")}<input type="file" multiple hidden onChange={(e) => { const f = [...(e.target.files ?? [])]; e.target.value = ""; void upload(f); }} /></label></li>
                 <li><button role="menuitem" onClick={() => { setMenu(false); setImporting(true); }}>{tr("Ordner importieren …")}</button></li>
+                <li><button role="menuitem" onClick={() => { setMenu(false); setMapImport(true); }}>{tr("Karte importieren …")}</button></li>
               </ul>
             )}
           </span>
@@ -300,6 +303,7 @@ export function Explorer({ node, onSelect, onChanged, onTree, canExport = false,
       )}
       {sharing && <ShareDialog node={sharing} onClose={() => setSharing(null)} onSaved={changed} />}
       {importTarget && <ImportDialog parent={importTarget.id} title={importTarget.title} onClose={() => setImportTarget(null)} onDone={changed} />}
+      {mapImport && node && <MapImportDialog parent={node.id} title={node.title} onClose={() => setMapImport(false)} onDone={(id) => { changed(); onSelect(id); }} />}
       {importing && node && <ImportDialog parent={node.id} title={node.title} onClose={() => setImporting(false)} onDone={changed} />}
     </div>
   );

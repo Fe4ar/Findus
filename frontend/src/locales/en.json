@@ -826,5 +826,19 @@
  "Rot": "Red",
  "Violett": "Violet",
  "Grau": "Grey",
- "Findus-Seite, Ordner oder Datei": "Findus page, folder or file"
+ "Findus-Seite, Ordner oder Datei": "Findus page, folder or file",
+ "In der Karte suchen …": "Search in the map …",
+ "Vorheriger Treffer": "Previous hit",
+ "Nächster Treffer": "Next hit",
+ "Suche leeren": "Clear search",
+ "Exportieren (.json)": "Export (.json)",
+ "Karte importieren …": "Import map …",
+ "Karte importieren": "Import map",
+ "Datei wählen": "Choose file",
+ "Importiere …": "Importing …",
+ "Import fehlgeschlagen.": "Import failed.",
+ "Ziel: {folder}. Findus-Export (.json) oder eine Datei aus FreeMind/Freeplane (.mm), XMind (.xmind) oder MindManager (.mmap), höchstens 5 MB.": "Target: {folder}. A Findus export (.json) or a file from FreeMind/Freeplane (.mm), XMind (.xmind) or MindManager (.mmap), 5 MB at most.",
+ "„{title}“ wurde importiert ({n} Knoten).": "“{title}” was imported ({n} boxes).",
+ "Nicht übernommen:": "Not taken over:",
+ "Karte öffnen": "Open map"
 }

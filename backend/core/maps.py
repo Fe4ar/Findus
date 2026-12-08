@@ -6,7 +6,8 @@ Content (latest PageRevision.content):
   Box = {"id": str, "title": str, "side"?: "l"|"r" (first level only), "color"?: key, "icon"?: key, "collapsed"?: bool,
          "link"?: {"type": "web", "url": "https://…"} | {"type": "page"|"folder"|"file"|"map", "target": <node id>, "title"?: str (shown as a hint)}, "children": [Box]}
 """
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
+from rest_framework.response import Response
 
 COLORS = ("blau", "gruen", "orange", "rot", "violett", "grau")
 ICONS = ("server", "storage", "network", "cloud", "shield", "vm", "user", "mail", "phone", "printer", "database", "lock")
@@ -111,3 +112,77 @@ def mindmap_text(content):
     walk((content or {}).get("root"))
     parts += [str(c.get("label") or "") for c in (content or {}).get("cross") or [] if isinstance(c, dict)]
     return " ".join(p for p in parts if p)
+
+
+# ---- export / import views ----
+import json as _json
+from datetime import datetime, timezone as _tz
+
+from django.db import transaction
+from django.http import HttpResponse
+from rest_framework.decorators import api_view, throttle_classes
+
+from . import audit
+from .export import safe
+from .models import Node, PageRevision
+from .permissions import PUBLISH, READ, WRITE, can, can_download
+from .search import revision_text
+from .throttle import ExpensiveThrottle
+
+
+@api_view(["GET"])
+@throttle_classes([ExpensiveThrottle])
+def export_map(request, node_id):
+    """The map as a .json file (format findus-map, version 1): everything the editor stores, including colours, icons, links, cross links and folding."""
+    from .views import node_or_404
+    node = node_or_404(request.user, node_id)
+    if node.kind != Node.MAP:
+        raise NotFound()
+    if not can_download(request.user):
+        raise PermissionDenied("Export ist für dein Konto nicht freigegeben.")
+    rev = node.revisions.first()
+    content = (rev.content if rev else None) or {"root": {"id": "r", "title": node.title, "children": []}, "cross": []}
+    body = {"format": "findus-map", "version": 1, "title": node.title, "exported_at": datetime.now(_tz.utc).isoformat(timespec="seconds"),
+            "root": content.get("root"), "cross": content.get("cross") or []}
+    resp = HttpResponse(_json.dumps(body, ensure_ascii=False, indent=1), content_type="application/json; charset=utf-8")
+    resp["Content-Disposition"] = f'attachment; filename="{safe(node.title)}.findus-map.json"'
+    return resp
+
+
+@api_view(["POST"])
+@throttle_classes([ExpensiveThrottle])
+def import_map(request, node_id):
+    """Multipart "file" -> a new map in the folder: Findus .json, FreeMind/Freeplane .mm, XMind .xmind or MindManager .mmap."""
+    from .map_import import MAX_FILE, Report, parse_file
+    from .views import node_detail, node_or_404
+    parent = node_or_404(request.user, node_id, WRITE)
+    if parent.kind not in Node.CONTAINERS or parent.space != Node.WIKI:
+        raise ValidationError({"file": "Ziel muss ein Bereich oder Ordner sein."})
+    f = request.FILES.get("file")
+    if f is None:
+        raise ValidationError({"file": "Datei fehlt."})
+    if f.size > MAX_FILE:
+        raise ValidationError({"file": "Die Datei ist zu groß (höchstens 5 MB)."})
+    rep = Report()
+
+    def resolve(target):
+        n = Node.objects.filter(pk=target, deleted_at=None).first()
+        return n is not None and can(request.user, READ, n)
+
+    content, title = parse_file(f.name, f.read(), rep, resolve)
+    stem = f.name.rsplit(".", 1)[0].removesuffix(".findus-map")
+    title = (title or stem or "Karte").strip()[:255]
+    last = Node.objects.filter(parent=parent, space=parent.space, deleted_at=None).order_by("-position").first()
+    with transaction.atomic():
+        node = Node.objects.create(parent=parent, kind=Node.MAP, space=parent.space, title=title, position=(last.position + 1) if last else 0,
+                                   status=Node.PUBLISHED if can(request.user, PUBLISH, parent) else Node.DRAFT, created_by=request.user, updated_by=request.user)
+        rev = PageRevision.objects.create(node=node, content=content, user=request.user, comment=f"Import: {f.name}"[:255])
+        node.search_text = revision_text(Node.MAP, rev.content, "")
+        node.version += 1
+        node.save()
+    audit.log(request, "create", node, kind="map", imported=f.name[:120])
+    count = 0
+    stack = [content["root"]]
+    while stack:
+        b = stack.pop(); count += 1; stack += b["children"]
+    return Response({"node": node_detail(request.user, node), "nodes": count, "notes": rep.messages()}, status=201)

@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import admin_api, shares, dashboard, integrations, public, stats, export, files, folders_io, search, services, tasks, views, wopi
+from . import admin_api, shares, dashboard, integrations, public, stats, export, files, folders_io, maps, search, services, tasks, views, wopi
 
 urlpatterns = [
     path("api/health", views.health),
@@ -44,6 +44,8 @@ urlpatterns = [
     path("api/dashboard/shortcuts", dashboard.shortcut_create),
     path("api/dashboard/shortcuts/<int:sc_id>", dashboard.shortcut_edit),
     path("api/dashboard/order", dashboard.order),
+    path("api/nodes/<uuid:node_id>/export-map", maps.export_map),
+    path("api/nodes/<uuid:node_id>/import-map", maps.import_map),
     path("api/admin/rights-roots", admin_api.rights_roots),
     path("api/admin/users", admin_api.users),
     path("api/admin/users/<int:user_id>", admin_api.user_edit),

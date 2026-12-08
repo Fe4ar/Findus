@@ -70,7 +70,7 @@ export function NodeView({ id, onSelect, onChanged, explorer, onTree, canExport,
           ) : node.kind === "page" ? (
             <Page node={node} onSaved={update} />
           ) : node.kind === "map" ? (
-            <MindmapView node={node} onSaved={update} />
+            <MindmapView node={node} onSaved={update} canExport={canExport} />
           ) : node.kind === "file" ? (
             <FileView node={node} onChanged={update} />
           ) : explorer && node.space === "wiki" ? (

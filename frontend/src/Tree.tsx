@@ -4,6 +4,7 @@ import { wantsNewTab } from "./Tabs";
 import { ask, confirmDialog, notify } from "./Dialog";
 import { Icon } from "./Icons";
 import { ImportDialog } from "./Import";
+import { MapImportDialog } from "./MapImport";
 import { ShareDialog } from "./Share";
 import { tr, trs } from "./i18n";
 
@@ -75,6 +76,7 @@ export function Tree({ selected, onSelect, version, onChanged, space = "wiki", c
   const topKinds = rootId ? CHILD_KINDS[space] : ROOT_KINDS[space];
   const [menu, setMenu] = useState<Menu | null>(null);
   const [importing, setImporting] = useState<NodeSummary | null>(null);
+  const [mapImporting, setMapImporting] = useState<NodeSummary | null>(null);
   const [sharing, setSharing] = useState<NodeSummary | null>(null);
   const [plus, setPlus] = useState<{ x: number; y: number } | null>(null);
   const privateHead = incomingKind === "user"; // the personal area gets the same head as a team ("Nur du" instead of "Nur IT")
@@ -197,6 +199,9 @@ export function Tree({ selected, onSelect, version, onChanged, space = "wiki", c
           {m.node && space === "wiki" && m.node.writable !== false && isContainer(m.node.kind) && (
             <MenuItem label={tr("Ordner importieren …")} onClick={() => { setMenu(null); setImporting(m.node); }} />
           )}
+          {m.node && space === "wiki" && m.node.writable !== false && isContainer(m.node.kind) && (
+            <MenuItem label={tr("Karte importieren …")} onClick={() => { setMenu(null); setMapImporting(m.node); }} />
+          )}
           {m.node && space === "wiki" && m.node.can_share && (
             <MenuItem label={tr("Freigeben …")} onClick={() => { setMenu(null); setSharing(m.node); }} />
           )}
@@ -236,6 +241,7 @@ export function Tree({ selected, onSelect, version, onChanged, space = "wiki", c
         </ul>
       )}
       {sharing && <ShareDialog node={sharing} onClose={() => setSharing(null)} onSaved={onChanged} />}
+      {mapImporting && <MapImportDialog parent={mapImporting.id} title={mapImporting.title} onClose={() => setMapImporting(null)} onDone={(id) => { onChanged(); onSelect(id); }} />}
       {importing && <ImportDialog parent={importing.id} title={importing.title} onClose={() => setImporting(null)} onDone={onChanged} />}
     </div>
   );
