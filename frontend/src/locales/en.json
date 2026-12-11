@@ -840,5 +840,8 @@
  "Ziel: {folder}. Findus-Export (.json) oder eine Datei aus FreeMind/Freeplane (.mm), XMind (.xmind) oder MindManager (.mmap), höchstens 5 MB.": "Target: {folder}. A Findus export (.json) or a file from FreeMind/Freeplane (.mm), XMind (.xmind) or MindManager (.mmap), 5 MB at most.",
  "„{title}“ wurde importiert ({n} Knoten).": "“{title}” was imported ({n} boxes).",
  "Nicht übernommen:": "Not taken over:",
- "Karte öffnen": "Open map"
+ "Karte öffnen": "Open map",
+ "Alle aufklappen": "Expand all",
+ "Alle zuklappen": "Collapse all",
+ "Äste auf- und zuklappen": "Fold or unfold branches"
 }

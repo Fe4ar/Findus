@@ -2,6 +2,10 @@
 
 All notable changes, newest first. Format after [Keep a Changelog](https://keepachangelog.com), versions follow [SemVer](https://semver.org).
 
+## [0.9.14] - 2026-12-11
+
+Maps: "Expand all" and "Collapse all" buttons (saved in edit mode, display only while viewing). Fix: files embedded in a page that was shared on its own (documents, images, draw.io) are now readable for the people the page is shared with; before they showed "(nicht verfügbar)".
+
 ## [0.9.13] - 2026-12-08
 
 Maps: drag and drop of boxes (onto a box = sub box, above/below = order, free canvas = other side), search inside a map, export as Findus JSON and import from Findus JSON, FreeMind/Freeplane (.mm), XMind (.xmind) and MindManager (.mmap). Fix: the red Delete button in the map editor was unreadable in the dark theme. New dependency: defusedxml (safe XML parsing for the imports).

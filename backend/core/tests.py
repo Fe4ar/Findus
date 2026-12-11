@@ -2985,3 +2985,74 @@ def test_import_needs_write_right_in_the_folder(admin, db):
     assert _upload_map(pc, f, "a.mm", MM).status_code == 403
     outsider, oc = _member("otto2")
     assert _upload_map(oc, f, "a.mm", MM).status_code in (403, 404)
+
+
+# --- files embedded in a shared page are readable for whoever may read the page (0.9.14) -----------------------------
+def _embed_setup(admin, private=True):
+    """Owner with a private folder holding a page that embeds a document, an image and a drawio file, a secret file next to them, a user it is shared with."""
+    owner, oc = _member("emma"); rec, rc = _member("rolf")
+    if private:
+        base = oc.get("/api/auth/me").json()["nav"]["private"]
+    else:
+        base = _team(admin, "Eins", owner)["area"]
+    folder = create(oc, "folder", "Privat F", base)
+    att = lambda name, data, mime="application/octet-stream": oc.post("/api/files", {"parent": folder, "file": SimpleUploadedFile(name, data, mime), "attachment": "1"}, format="multipart").json()
+    doc, img, dio = att("Total Commander.pdf", b"%PDF-1.4 x", "application/pdf"), att("bild.png", b"\x89PNG\r\n\x1a\n", "image/png"), att("plan.drawio", b"<mxfile/>", "application/xml")
+    secret = upload(oc, folder, "geheim.txt", b"nur ich", "text/plain")
+    other_page = create(oc, "page", "Andere Seite", folder)
+    page = create(oc, "page", "Handout", folder)
+    html = (f'<p>Text</p><div data-docfile="{doc["id"]}" data-docname="Total Commander.pdf"></div><img src="{img["versions"][0]["url"]}">'
+            f'<div data-drawio="{dio["id"]}"></div>')
+    assert oc.put(f"/api/pages/{page}/content", {"html": html, "base_version": 1, "content": {"type": "doc", "content": []}}, format="json").status_code == 200
+    assert oc.put(f"/api/nodes/{page}/shares", {"teams": [], "users": [{"user": rec.id, "edit": False}]}, format="json").status_code == 200
+    return oc, rc, folder, page, other_page, doc, img, dio, secret
+
+
+def test_embedded_files_of_a_shared_page_are_readable_for_the_receiver(admin, db):
+    oc, rc, folder, page, other_page, doc, img, dio, secret = _embed_setup(admin)
+    assert rc.get(f"/api/nodes/{page}").status_code == 200  # the shared page itself works
+    for f in (doc, img, dio):
+        assert rc.get(f"/api/nodes/{f['id']}").status_code == 200, f["title"]
+        assert rc.get(f["versions"][0]["url"]).status_code == 200, f["title"]  # download
+    assert b"".join(rc.get(img["versions"][0]["url"]).streaming_content).startswith(b"\x89PNG")
+    # only what the page embeds: not the secret file, not the folder, not a page that was not shared
+    assert rc.get(f"/api/nodes/{secret['id']}").status_code == 404 and rc.get(secret["versions"][0]["url"]).status_code == 404
+    assert rc.get(f"/api/nodes/{folder}").status_code == 404 and rc.get(f"/api/nodes/{other_page}").status_code == 404
+    # read only: no write, no delete
+    assert rc.delete(f"/api/nodes/{doc['id']}").status_code in (403, 404)
+    # export of the shared page (PDF needs the weasyprint stack; the Markdown ZIP carries the embedded files)
+    r = rc.get(f"/api/nodes/{page}/export?type=md")
+    assert r.status_code == 200
+    import io, zipfile
+    names = zipfile.ZipFile(io.BytesIO(r.content)).namelist()
+    assert any("bild.png" in n for n in names), names
+    # nothing for an outsider
+    out, oc2 = _member("otto3")
+    assert oc2.get(f"/api/nodes/{doc['id']}").status_code == 404 and oc2.get(doc["versions"][0]["url"]).status_code == 404
+
+
+def test_embedded_files_follow_the_page_share_being_withdrawn_or_the_embed_removed(admin, db):
+    oc, rc, folder, page, other_page, doc, img, dio, secret = _embed_setup(admin)
+    assert rc.get(f"/api/nodes/{doc['id']}").status_code == 200
+    # the owner removes the document block from the page: the receiver loses access to the file
+    oc.put(f"/api/pages/{page}/content", {"html": "<p>nur Text</p>", "base_version": 2, "content": {"type": "doc", "content": []}}, format="json")
+    assert rc.get(f"/api/nodes/{doc['id']}").status_code == 404
+    # embedded again, then the share is withdrawn
+    oc.put(f"/api/pages/{page}/content", {"html": f'<div data-docfile="{doc["id"]}"></div>', "base_version": 3, "content": {"type": "doc", "content": []}}, format="json")
+    assert rc.get(f"/api/nodes/{doc['id']}").status_code == 200
+    assert oc.put(f"/api/nodes/{page}/shares", {"teams": [], "users": []}, format="json").status_code == 200
+    assert rc.get(f"/api/nodes/{doc['id']}").status_code == 404
+
+
+def test_embedded_files_of_a_team_page_shared_with_another_team(admin, db):
+    owner, oc = _member("tom4"); lead, lc = _member("lea4")
+    t1, t2 = _team(admin, "Geber", owner), _team(admin, "Nehmer", lead)
+    folder = create(oc, "folder", "F", t1["area"])
+    doc = oc.post("/api/files", {"parent": folder, "file": SimpleUploadedFile("d.pdf", b"%PDF x", "application/pdf"), "attachment": "1"}, format="multipart").json()
+    secret = upload(oc, folder, "intern.txt", b"x", "text/plain")
+    page = create(oc, "page", "P", folder)
+    oc.put(f"/api/pages/{page}/content", {"html": f'<div data-docfile="{doc["id"]}"></div>', "base_version": 1, "content": {"type": "doc", "content": []}}, format="json")
+    assert oc.put(f"/api/nodes/{page}/shares", {"teams": [{"team": t2["id"], "edit": False}], "users": []}, format="json").status_code == 200
+    assert lc.get(f"/api/nodes/{page}").status_code == 200
+    assert lc.get(f"/api/nodes/{doc['id']}").status_code == 200 and lc.get(doc["versions"][0]["url"]).status_code == 200
+    assert lc.get(f"/api/nodes/{secret['id']}").status_code == 404

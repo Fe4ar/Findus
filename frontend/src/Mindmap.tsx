@@ -303,6 +303,14 @@ export function MindmapView({ node, onSaved, canExport = true }: { node: NodeDet
     setContent((prev) => { const c = clone(prev); const h = findBox(c.root, id); if (h) h.box.collapsed = !h.box.collapsed; return c; });
   }
 
+  // all branches open or closed at once (the centre stays open); while looking only the display changes, in edit mode it is part of what gets saved
+  function setAllCollapsed(collapsed: boolean) {
+    if (matches.length) return; // a running search owns the folding
+    const apply = (c: MapContent) => walk(c.root, (b, _p, depth) => { if (depth > 0 && b.children.length) b.collapsed = collapsed || undefined; });
+    if (editing) change((c) => apply(c));
+    else setContent((prev) => { const c = clone(prev); apply(c); return c; });
+  }
+
   function open(b: Box) {
     const l = b.link;
     if (editing) { setSel(b.id); return; }
@@ -426,6 +434,10 @@ export function MindmapView({ node, onSaved, canExport = true }: { node: NodeDet
             {q && <button type="button" aria-label={tr("Vorheriger Treffer")} title={tr("Vorheriger Treffer")} disabled={!matches.length} onClick={() => step(-1)}>↑</button>}
             {q && <button type="button" aria-label={tr("Nächster Treffer")} title={tr("Nächster Treffer")} disabled={!matches.length} onClick={() => step(1)}>↓</button>}
             {q && <button type="button" aria-label={tr("Suche leeren")} title={tr("Suche leeren")} onClick={() => setQuery("")}>✕</button>}
+          </span>
+          <span className="mm-fold-all" role="group" aria-label={tr("Äste auf- und zuklappen")}>
+            <button type="button" disabled={!!matches.length} onClick={() => setAllCollapsed(false)}>{tr("Alle aufklappen")}</button>
+            <button type="button" disabled={!!matches.length} onClick={() => setAllCollapsed(true)}>{tr("Alle zuklappen")}</button>
           </span>
           {!editing && canExport && <a className="button" href={`/api/nodes/${node.id}/export-map`} download>{tr("Exportieren (.json)")}</a>}
           <button onClick={() => setFit(!fit)} title={tr("Zwischen Einpassen und 100 % wechseln")}>{fit ? "100 %" : tr("Einpassen")}</button>

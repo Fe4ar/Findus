@@ -1168,3 +1168,5 @@ body.side-dragging { cursor: col-resize; user-select: none; }
 .mm-count { font-size: 0.8rem; color: var(--muted); min-width: 2.2rem; text-align: center; }
 .mm-node.hit .mm-box { stroke: #f2c14e; stroke-width: 2.6; filter: drop-shadow(0 0 6px #f2c14e); }
 .mm-node.hit-cur .mm-box { stroke: var(--accent); stroke-width: 3.4; filter: drop-shadow(0 0 9px var(--accent)); }
+
+.mm-fold-all { display: inline-flex; gap: 4px; }

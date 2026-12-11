@@ -103,6 +103,32 @@ def granted(user, node):
 
 
 def can(user, action, node=None):
+    """The permission gate. Besides the normal rules, a file that a readable page embeds (document block, image, drawio) is readable
+    too: attachments live in the page's folder, so a page shared on its own (a private page, a single team page) would otherwise show
+    "(nicht verfügbar)" for its own document. Only reading, only what that very page embeds."""
+    ok = _can_base(user, action, node)
+    if not ok and action == READ and node is not None and node.kind == "file" and user is not None and user.is_authenticated and user.is_active:
+        ok = _embedded_in_readable_page(user, node)
+    return ok
+
+
+def _embedded_in_readable_page(user, node):
+    cache = user.__dict__.setdefault("_findus_embedded", {})
+    if node.pk not in cache:
+        cache[node.pk] = False
+        if node.parent_id and not any(n.deleted_at is not None for n in _chain(node)):
+            from .models import Node
+            needles = [str(node.pk), *(str(v) for v in node.file_versions.values_list("id", flat=True))]
+            for page in Node.objects.filter(parent_id=node.parent_id, kind=Node.PAGE, deleted_at=None):
+                rev = page.revisions.first()
+                html = rev.content_html if rev else ""
+                if any(n in html for n in needles) and _can_base(user, READ, page):
+                    cache[node.pk] = True
+                    break
+    return cache[node.pk]
+
+
+def _can_base(user, action, node=None):
     assert action in ACTIONS, action
     if node is not None and any(n.deleted_at is not None for n in _chain(node)):
         return False
