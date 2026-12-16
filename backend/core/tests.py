@@ -3056,3 +3056,184 @@ def test_embedded_files_of_a_team_page_shared_with_another_team(admin, db):
     assert lc.get(f"/api/nodes/{page}").status_code == 200
     assert lc.get(f"/api/nodes/{doc['id']}").status_code == 200 and lc.get(doc["versions"][0]["url"]).status_code == 200
     assert lc.get(f"/api/nodes/{secret['id']}").status_code == 404
+
+
+# --- maps from existing folders (0.9.15) ---------------------------------------------------------------------------
+def _sync_setup(admin):
+    lead, lc = _member("sina"); reader, rc = _member("rudi")
+    team = _team(admin, "Sync", lead, [(reader, False)])
+    area = team["area"]
+    A = create(lc, "folder", "A", area); a1 = create(lc, "page", "a1", A); A1 = create(lc, "folder", "A1", A); a2 = create(lc, "page", "a2", A1)
+    B = create(lc, "folder", "B", area); b1 = create(lc, "page", "b1", B)
+    M = create(lc, "folder", "Karten", area)
+    return lc, rc, area, dict(A=A, a1=a1, A1=A1, a2=a2, B=B, b1=b1, M=M)
+
+
+def _mk_sync_map(c, parent, marks, title="Sync"):
+    r = c.post("/api/nodes", {"kind": "map", "title": title, "parent": parent, "sync": {"marks": marks}}, format="json")
+    assert r.status_code == 201, r.content
+    return r.json()
+
+
+def _flat(box, out=None):
+    out = {} if out is None else out
+    out[box["title"]] = box
+    for c in box["children"]:
+        _flat(c, out)
+    return out
+
+
+def _content(c, m):
+    return c.get(f"/api/nodes/{m}").json()["content"]
+
+
+def test_map_from_folders_builds_the_tree_with_links(admin, db):
+    lc, rc, area, n = _sync_setup(admin)
+    m = _mk_sync_map(lc, n["M"], {n["A"]: True})
+    root = m["content"]["root"]
+    assert [b["title"] for b in root["children"]] == ["A"] and root["title"] == "Sync"
+    f = _flat(root)
+    assert set(f) == {"Sync", "A", "a1", "A1", "a2"}  # B is not selected
+    assert f["A"]["link"] == {"type": "folder", "target": n["A"], "title": "A"} and f["A"]["src"] == n["A"]
+    assert f["a1"]["link"]["type"] == "page" and f["a1"]["link"]["target"] == n["a1"] and f["a1"]["children"] == []  # pages are leaves
+    assert f["a2"]["children"] == [] and [c["title"] for c in f["A1"]["children"]] == ["a2"]
+    assert m["version"] == 2 and lc.get(f"/api/nodes/{m['id']}/history").json()[0]["comment"] == "Aus bestehenden Ordnern erzeugt"
+    # the map itself never shows up in its own tree, even when its folder is selected
+    m2 = _mk_sync_map(lc, n["M"], {n["M"]: True}, "Selbst")
+    assert set(_flat(m2["content"]["root"])) == {"Selbst", "Karten", "Sync"}
+
+
+def test_map_marks_exclusions_and_single_pages(admin, db):
+    lc, rc, area, n = _sync_setup(admin)
+    m = _mk_sync_map(lc, n["M"], {n["A"]: True, n["A1"]: False})
+    assert set(_flat(m["content"]["root"])) == {"Sync", "A", "a1"}
+    m = _mk_sync_map(lc, n["M"], {n["A"]: True, n["A1"]: False, n["a2"]: True}, "Mix")  # a page below an excluded folder can be selected again
+    assert [b["title"] for b in m["content"]["root"]["children"]] == ["A", "a2"]
+    m = _mk_sync_map(lc, n["M"], {n["b1"]: True}, "Einzeln")
+    assert [b["title"] for b in m["content"]["root"]["children"]] == ["b1"]
+    m = _mk_sync_map(lc, n["M"], {area: True}, "Alles")  # marking the area itself selects all of it
+    assert {"A", "B", "a2", "b1"} <= set(_flat(m["content"]["root"]))
+
+
+def test_map_follows_new_renamed_and_deleted_sources_without_saving(admin, db):
+    lc, rc, area, n = _sync_setup(admin)
+    m = _mk_sync_map(lc, n["M"], {n["A"]: True})["id"]
+    new = create(lc, "page", "a3", n["A"])
+    lc.patch(f"/api/nodes/{n['A']}", {"title": "A neu"}, format="json")
+    lc.delete(f"/api/nodes/{n['a1']}")
+    f = _flat(_content(lc, m)["root"])
+    assert set(f) == {"Sync", "A neu", "A1", "a2", "a3"}
+    assert f["A neu"]["link"]["title"] == "A neu" and f["a3"]["src"] == new
+    assert _content(rc, m)["root"]["children"][0]["title"] == "A neu"  # for every reader
+    lc.delete(f"/api/nodes/{n['A']}")  # the whole selected folder is gone
+    assert _content(lc, m)["root"]["children"] == []
+
+
+def test_manual_boxes_and_settings_survive_synchronisation(admin, db):
+    lc, rc, area, n = _sync_setup(admin)
+    m = _mk_sync_map(lc, n["M"], {n["A"]: True})["id"]
+    c = _content(lc, m)
+    A = c["root"]["children"][0]
+    A["color"], A["icon"] = "orange", "server"
+    A["children"][0]["color"] = "rot"
+    A["children"].append({"id": "man1", "title": "Doku-Portal", "link": {"type": "web", "url": "https://wiki.example.lan"}, "children": [{"id": "man2", "title": "Unter", "children": []}]})
+    c["root"]["children"].append({"id": "man3", "title": "Eigener Ast", "side": "l", "children": []})
+    c["cross"] = [{"from": "man1", "to": "man3", "label": "siehe auch"}]
+    assert lc.put(f"/api/pages/{m}/content", {"content": c, "base_version": 2}, format="json").status_code == 200
+    # sources change: rename, new page, delete a source of the first level
+    lc.patch(f"/api/nodes/{n['A']}", {"title": "A2"}, format="json"); create(lc, "page", "neu", n["A"]); lc.delete(f"/api/nodes/{n['a1']}")
+    c = _content(lc, m); f = _flat(c["root"])
+    assert f["A2"]["color"] == "orange" and f["A2"]["icon"] == "server" and "neu" in f and "a1" not in f
+    assert "Doku-Portal" in f and f["Doku-Portal"]["link"]["url"] == "https://wiki.example.lan" and "Unter" in f and "Eigener Ast" in f and f["Eigener Ast"]["side"] == "l"
+    assert c["cross"] == [{"from": "man1", "to": "man3", "label": "siehe auch"}]
+    assert "src" not in f["Doku-Portal"] and f["A2"]["src"] == n["A"]
+    # a title typed into a synced box does not stick: the source decides
+    f["A2"]["title"] = "Umbenannt in der Karte"
+    assert lc.put(f"/api/pages/{m}/content", {"content": c, "base_version": 3}, format="json").status_code == 200
+    assert "A2" in _flat(_content(lc, m)["root"])
+    # manual children under a synced box live as long as its source: when the source goes, they go; root level manual boxes stay
+    lc.delete(f"/api/nodes/{n['A']}")
+    f = _flat(_content(lc, m)["root"])
+    assert "Doku-Portal" not in f and "Unter" not in f and "Eigener Ast" in f
+
+
+def test_map_shows_no_titles_of_sources_the_reader_may_not_read(admin, db):
+    lc, rc, area, n = _sync_setup(admin)
+    m = _mk_sync_map(lc, n["M"], {n["A"]: True})["id"]
+    secret = create(lc, "page", "Vertraulich", n["A"])
+    assert lc.patch(f"/api/nodes/{secret}", {"status": "draft"}, format="json").status_code == 200  # drafts are for writers only
+    assert rc.get(f"/api/nodes/{secret}").status_code == 404
+    assert "Vertraulich" in _flat(_content(lc, m)["root"]) and "Vertraulich" not in _flat(_content(rc, m)["root"])
+    blob = str(rc.get(f"/api/nodes/{m}").json()) + str(rc.get(f"/api/nodes/{m}/export-map").content) + str(rc.get(f"/api/nodes/{m}/history").json())
+    assert "Vertraulich" not in blob
+    rev = rc.get(f"/api/nodes/{m}/history").json()[0]["id"]
+    assert "Vertraulich" not in str(rc.get(f"/api/nodes/{m}/history/{rev}").json())
+    assert [h["id"] for h in rc.get("/api/search", {"q": "Vertraulich"}).json()] == []
+    # the writer saves a map with a manual box under the hidden page: for the reader nothing of it shows, for the writer all stays
+    c = _content(lc, m); box = _flat(c["root"])["Vertraulich"]
+    box["children"].append({"id": "m1", "title": "Notiz zur Seite", "children": []})
+    assert lc.put(f"/api/pages/{m}/content", {"content": c, "base_version": 2}, format="json").status_code == 200
+    assert "Notiz zur Seite" in _flat(_content(lc, m)["root"]) and "Notiz zur Seite" not in _flat(_content(rc, m)["root"])
+    assert "Vertraulich" not in str(rc.get(f"/api/nodes/{m}").json())
+    # an editor who cannot see a part does not remove it by saving: the writer (sees all) saves what the reader's view would look like
+    from .models import PageRevision
+    stored = PageRevision.objects.filter(node_id=m).first().content
+    assert "Vertraulich" in str(stored)  # stored in full, served per reader
+
+
+def test_map_selection_must_stay_in_the_maps_own_area_and_be_valid(admin, db):
+    lc, rc, area, n = _sync_setup(admin)
+    other_lead, oc = _member("olga"); t2 = _team(admin, "Fremd", other_lead)
+    foreign = create(oc, "folder", "Fremd F", t2["area"])
+    r = lc.post("/api/nodes", {"kind": "map", "title": "X", "parent": n["M"], "sync": {"marks": {foreign: True}}}, format="json")
+    assert r.status_code == 400
+    r = lc.post("/api/nodes", {"kind": "map", "title": "X", "parent": n["M"], "sync": {"marks": {"nope": True}}}, format="json")
+    assert r.status_code == 400
+    m = _mk_sync_map(lc, n["M"], {n["A"]: True})["id"]
+    c = _content(lc, m); c["sync"]["marks"][foreign] = True
+    assert lc.put(f"/api/pages/{m}/content", {"content": c, "base_version": 2}, format="json").status_code == 400
+
+
+def test_map_selection_respects_the_box_and_depth_limits_with_a_message(admin, db):
+    from .models import Node
+    lc, rc, area, n = _sync_setup(admin)
+    big = Node.objects.get(pk=create(lc, "folder", "Viele", area))
+    Node.objects.bulk_create([Node(parent=big, kind="page", title=f"p{i}", position=i) for i in range(1600)])
+    m = _mk_sync_map(lc, n["M"], {str(big.pk): True}, "Gross")
+    from .maps import validate_mindmap
+    validate_mindmap(m["content"])  # still a valid map
+    count = len(_flat(m["content"]["root"]))
+    assert count <= 1500 and any("zu groß" in x for x in m.get("sync_notes", [])), m.get("sync_notes")
+    top = Node.objects.get(pk=create(lc, "folder", "Tief", area)); cur = top
+    for i in range(35):
+        cur = Node.objects.create(parent=cur, kind="folder", title=f"t{i}")
+    m = _mk_sync_map(lc, n["M"], {str(top.pk): True}, "Tief")
+    validate_mindmap(m["content"])
+    assert m.get("sync_notes")
+
+
+def test_map_can_be_made_static_again_and_exports_have_no_sources(admin, db):
+    import json
+    lc, rc, area, n = _sync_setup(admin)
+    m = _mk_sync_map(lc, n["M"], {n["A"]: True})["id"]
+    d = json.loads(lc.get(f"/api/nodes/{m}/export-map").content)
+    assert "sync" not in d and "src" not in json.dumps(d) and "A1" in json.dumps(d)
+    c = _content(lc, m); c.pop("sync")
+    assert lc.put(f"/api/pages/{m}/content", {"content": c, "base_version": 2}, format="json").status_code == 200
+    lc.patch(f"/api/nodes/{n['A']}", {"title": "Danach"}, format="json")
+    stored = _content(lc, m)
+    assert "sync" not in stored and "src" not in json.dumps(stored) and _flat(stored["root"]).get("A") and "Danach" not in _flat(stored["root"])
+    # importing a file with sync/src data does not bring the selection along
+    d["sync"] = {"marks": {n["A"]: True}}; d["root"]["children"][0]["src"] = n["A"]
+    from django.core.files.uploadedfile import SimpleUploadedFile
+    r = lc.post(f"/api/nodes/{n['M']}/import-map", {"file": SimpleUploadedFile("x.json", json.dumps(d).encode())}, format="multipart")
+    assert r.status_code == 201 and "sync" not in r.json()["node"]["content"] and "src" not in json.dumps(r.json()["node"]["content"])
+
+
+def test_synced_titles_are_not_searchable_through_the_map(admin, db):
+    lc, rc, area, n = _sync_setup(admin)
+    m = _mk_sync_map(lc, n["M"], {n["A"]: True})["id"]
+    c = _content(lc, m); c["root"]["children"].append({"id": "mx", "title": "Eigenes Zeug", "children": []})
+    lc.put(f"/api/pages/{m}/content", {"content": c, "base_version": 2}, format="json")
+    assert [h["id"] for h in lc.get("/api/search", {"q": "Eigenes"}).json()] == [m]
+    assert m not in [h["id"] for h in lc.get("/api/search", {"q": "a2"}).json()]  # the page a2 itself is found, not the map for its title

@@ -88,6 +88,12 @@ def node_detail(user, n):
         rev = n.revisions.first()
         data["content"] = rev.content if rev else None
         data["content_html"] = rev.content_html if rev else ""
+        if n.kind == Node.MAP and rev and rev.content.get("sync"):
+            from . import map_sync
+            fresh, notes, by_id = map_sync.refresh(n, rev.content)  # always current, and cut down to what this user may read
+            data["content"] = map_sync.prune(user, fresh, by_id)
+            if notes:
+                data["sync_notes"] = notes
     if n.kind == Node.FILE:
         data["versions"] = [file_version_data(v) for v in n.file_versions.select_related("user")]
     return data
@@ -339,6 +345,10 @@ def node_create(request):
     if parent is None and not can(request.user, WRITE):
         raise NotFound()
     validate_parent(kind, parent, space)
+    sync_marks = None
+    if kind == Node.MAP and isinstance(request.data.get("sync"), dict):  # a map built from existing folders
+        from . import map_sync
+        sync_marks = map_sync.check_marks(request.user, parent, request.data["sync"].get("marks") or {})
     if parent is None and "wiki" not in enabled(request.user):
         raise PermissionDenied("Diese Funktion ist für dein Team nicht aktiviert.")
     last = Node.objects.filter(parent=parent, space=space, deleted_at=None).order_by("-position").first()
@@ -354,6 +364,13 @@ def node_create(request):
                                           can_publish=p.can_publish)
         node.never_public = True
         node.save(update_fields=["never_public"])
+    if sync_marks is not None:
+        from . import map_sync
+        fresh, _notes, _by = map_sync.refresh(node, {"root": {"id": "r", "title": node.title, "children": []}, "cross": [], "sync": {"marks": sync_marks}})
+        rev = PageRevision.objects.create(node=node, content=fresh, user=request.user, comment="Aus bestehenden Ordnern erzeugt")
+        node.search_text = revision_text(node.kind, rev.content, "")
+        node.version += 1
+        node.save()
     audit.log(request, "create", node, kind=kind)
     return Response(node_detail(request.user, node), status=201)
 
@@ -476,7 +493,7 @@ def page_content(request, node_id):
     content = request.data.get("content") or {}
     if node.kind == Node.MAP:
         from .maps import validate_mindmap
-        content = validate_mindmap(content)
+        content = _map_content_to_store(request.user, node, validate_mindmap(content))
     with transaction.atomic():
         node = Node.objects.select_for_update().get(pk=node.pk)
         if int(request.data.get("base_version", -1)) != node.version:
@@ -491,6 +508,22 @@ def page_content(request, node_id):
         node.save()
     audit.log(request, "update", node, version=node.version)
     return Response(node_detail(request.user, node))
+
+
+def _map_content_to_store(user, node, content):
+    """What an editor submitted for a map becomes what is stored: with a folder selection (sync) the hidden parts of the stored tree come back,
+    the marks are checked, and the synced boxes are rebuilt from the database; without one the boxes lose their sources (a static map)."""
+    from . import map_sync
+    if not content.get("sync"):
+        return map_sync.strip_sync(content)
+    rev = node.revisions.first()
+    stored = rev.content if rev and rev.content.get("sync") else None
+    content = dict(content)
+    content["sync"] = {"marks": map_sync.check_marks(user, node, content["sync"]["marks"], (stored or {}).get("sync", {}).get("marks"))}
+    if stored:
+        content = map_sync.merge_hidden(user, stored, content)
+    fresh, _notes, _by = map_sync.refresh(node, content)
+    return fresh
 
 
 @api_view(["GET"])
@@ -508,7 +541,11 @@ def history(request, node_id):
 def history_revision(request, node_id, rev_id):
     node = node_or_404(request.user, node_id)
     rev = get_object_or_404(node.revisions, pk=rev_id)
-    return Response({"id": rev.id, "content": rev.content, "content_html": rev.content_html,
+    content = rev.content
+    if node.kind == Node.MAP and content:
+        from . import map_sync
+        content = map_sync.prune(request.user, content)  # an old version must not show titles the reader may not read either
+    return Response({"id": rev.id, "content": content, "content_html": rev.content_html,
                      "user": user_name(rev.user), "comment": rev.comment, "created_at": rev.created_at})
 
 

@@ -843,5 +843,16 @@
  "Karte öffnen": "Open map",
  "Alle aufklappen": "Expand all",
  "Alle zuklappen": "Collapse all",
- "Äste auf- und zuklappen": "Fold or unfold branches"
+ "Äste auf- und zuklappen": "Fold or unfold branches",
+ "Keine Ordner oder Seiten.": "No folders or pages.",
+ "In: {folder}": "In: {folder}",
+ "Bestehende Ordner verwenden": "Use existing folders",
+ "Haken setzen: ein Ordner bringt seine ganze Struktur mit, Seiten sind die Blätter. Die Karte passt sich an, wenn sich Ordner und Seiten ändern; eigene Knoten kannst du zusätzlich anlegen.": "Tick folders to bring their whole structure; pages are the leaves. The map follows when folders and pages change; you can add boxes of your own.",
+ "Ordnerauswahl ändern": "Change folder selection",
+ "Ordnerauswahl ändern …": "Change folder selection …",
+ "Die Änderung wirkt nach dem Speichern der Karte.": "The change takes effect when you save the map.",
+ "Aus Ordnern erzeugt": "Built from folders",
+ "Die Karte folgt den gewählten Ordnern und Seiten. Eigene Knoten bleiben erhalten.": "The map follows the chosen folders and pages. Your own boxes are kept.",
+ "Als normale Karte festhalten": "Keep as an ordinary map",
+ "Titel und Link kommen aus Findus (Ordner oder Seite). Farbe und Icon kannst du setzen, Unterknoten hinzufügen und die Seite wechseln.": "Title and link come from Findus (folder or page). You can set colour and icon, add sub boxes and switch the side."
 }

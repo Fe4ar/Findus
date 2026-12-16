@@ -4,6 +4,7 @@ import { ask, confirmDialog, notify } from "./Dialog";
 import { Icon } from "./Icons";
 import { ImportDialog } from "./Import";
 import { MapImportDialog } from "./MapImport";
+import { NewMapDialog } from "./MapSources";
 import { uploadFile } from "./FileView";
 import { KindIcon, exportFolder } from "./Tree";
 import { ShareDialog } from "./Share";
@@ -37,6 +38,7 @@ export function Explorer({ node, onSelect, onChanged, onTree, canExport = false,
   const [menu, setMenu] = useState(false);
   const [importing, setImporting] = useState(false);
   const [mapImport, setMapImport] = useState(false);
+  const [newMap, setNewMap] = useState(false);
   const [busy, setBusy] = useState(false);
   const [ctx, setCtx] = useState<{ x: number; y: number; row: Row | null } | null>(null); // right-click menu (row = null: empty area)
   const [sharing, setSharing] = useState<Row | null>(null);
@@ -98,7 +100,8 @@ export function Explorer({ node, onSelect, onChanged, onTree, canExport = false,
   async function create(kind: "folder" | "page" | "map") {
     if (!node) return;
     setMenu(false);
-    const title = await ask({ title: kind === "folder" ? tr("Neuer Ordner") : kind === "map" ? tr("Neue Karte") : tr("Neue Seite"), label: kind === "page" ? tr("Titel") : tr("Name"), ok: tr("Anlegen"), validate: (v) => (v.trim() ? null : tr("Bitte einen Namen eingeben.")) });
+    if (kind === "map") { setNewMap(true); return; }
+    const title = await ask({ title: kind === "folder" ? tr("Neuer Ordner") : tr("Neue Seite"), label: kind === "page" ? tr("Titel") : tr("Name"), ok: tr("Anlegen"), validate: (v) => (v.trim() ? null : tr("Bitte einen Namen eingeben.")) });
     if (!title?.trim()) return;
     try { await api("/api/nodes", { method: "POST", body: { kind, title: title.trim(), parent: node.id } }); changed(); }
     catch (e) { notify(e instanceof ApiError ? e.message : tr("Anlegen fehlgeschlagen.")); }
@@ -303,6 +306,7 @@ export function Explorer({ node, onSelect, onChanged, onTree, canExport = false,
       )}
       {sharing && <ShareDialog node={sharing} onClose={() => setSharing(null)} onSaved={changed} />}
       {importTarget && <ImportDialog parent={importTarget.id} title={importTarget.title} onClose={() => setImportTarget(null)} onDone={changed} />}
+      {newMap && node && <NewMapDialog parent={node.id} title={node.title} onClose={() => setNewMap(false)} onCreated={(id) => { changed(); onSelect(id); }} />}
       {mapImport && node && <MapImportDialog parent={node.id} title={node.title} onClose={() => setMapImport(false)} onDone={(id) => { changed(); onSelect(id); }} />}
       {importing && node && <ImportDialog parent={node.id} title={node.title} onClose={() => setImporting(false)} onDone={changed} />}
     </div>

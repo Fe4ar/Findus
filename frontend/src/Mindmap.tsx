@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointer
 import { api, ApiError, navigate, NodeDetail } from "./api";
 import { notify } from "./Dialog";
 import { LinkPicker } from "./LinkPicker";
+import { SourceDialog } from "./MapSources";
 import { tr } from "./i18n";
 import { useDirty } from "./Tabs";
 
@@ -9,9 +10,9 @@ import { useDirty } from "./Tabs";
 // Content format and limits: backend/core/maps.py.
 type LinkType = "web" | "page" | "folder" | "file" | "map";
 interface MLink { type: LinkType; url?: string; target?: string | null; title?: string }
-interface Box { id: string; title: string; side?: "l" | "r"; color?: string; icon?: string; collapsed?: boolean; link?: MLink; children: Box[] }
+interface Box { id: string; src?: string; title: string; side?: "l" | "r"; color?: string; icon?: string; collapsed?: boolean; link?: MLink; children: Box[] }
 interface Cross { from: string; to: string; label: string }
-interface MapContent { root: Box; cross: Cross[] }
+interface MapContent { root: Box; cross: Cross[]; sync?: { marks: Record<string, boolean> } }
 
 const COLORS = ["blau", "gruen", "orange", "rot", "violett", "grau"] as const;
 const COLOR_LABEL: Record<string, string> = { blau: "Blau", gruen: "Grün", orange: "Orange", rot: "Rot", violett: "Violett", grau: "Grau" };
@@ -44,7 +45,7 @@ const clone = <T,>(x: T): T => JSON.parse(JSON.stringify(x));
 const emptyMap = (title: string): MapContent => ({ root: { id: "r", title, children: [] }, cross: [] });
 function fromNode(n: NodeDetail): MapContent {
   const c = n.content as Partial<MapContent> | null | undefined;
-  return c && c.root ? { root: c.root, cross: c.cross ?? [] } : emptyMap(n.title);
+  return c && c.root ? { root: c.root, cross: c.cross ?? [], ...(c.sync ? { sync: c.sync } : {}) } : emptyMap(n.title);
 }
 function walk(b: Box, f: (x: Box, parent: Box | null, depth: number) => void, parent: Box | null = null, depth = 0) {
   f(b, parent, depth);
@@ -155,6 +156,7 @@ export function MindmapView({ node, onSaved, canExport = true }: { node: NodeDet
   const [fit, setFit] = useState(true);
   const [saving, setSaving] = useState(false);
   const [picker, setPicker] = useState(false);
+  const [sources, setSources] = useState(false);
   const [tip, setTip] = useState<{ x: number; y: number; text: string } | null>(null);
   const [drag, setDrag] = useState<{ id: string; x: number; y: number; dx: number; dy: number } | null>(null);
   const [drop, setDrop] = useState<Drop | null>(null);
@@ -256,8 +258,14 @@ export function MindmapView({ node, onSaved, canExport = true }: { node: NodeDet
     const r = svgRef.current!.getBoundingClientRect();
     return { x: (clientX - r.left) / zoom, y: (clientY - r.top) / zoom };
   };
+  // next to a box made from a folder there is no "order" (the folders decide it): such a drop makes the box a manual child of the parent instead
+  function syncDrop(d: Drop | null): Drop | null {
+    if (!d || d.kind === "side" || d.kind === "into") return d;
+    const t = findBox(content.root, d.id);
+    return t?.box.src && t.parent ? { kind: "into", id: t.parent.id } : d;
+  }
   function startDrag(e: ReactPointerEvent, b: Box, p: Pos) {
-    if (!editing || e.button > 0 || p.depth === 0) return;
+    if (!editing || e.button > 0 || p.depth === 0 || b.src) return; // the centre and boxes made from folders stay where the folders put them
     const start = svgPoint(e.clientX, e.clientY);
     const sx = e.clientX, sy = e.clientY;
     let moving = false;
@@ -269,7 +277,7 @@ export function MindmapView({ node, onSaved, canExport = true }: { node: NodeDet
       ev.preventDefault();
       const pt = svgPoint(ev.clientX, ev.clientY);
       setDrag({ id: b.id, x: pt.x, y: pt.y, dx: start.x - p.x, dy: start.y - (p.y - p.h / 2) });
-      setDrop(findDrop(posNow, content.root, barred, pt.x, pt.y));
+      setDrop(syncDrop(findDrop(posNow, content.root, barred, pt.x, pt.y)));
       const cv = wrap.current;
       if (cv) { // scroll the canvas when the pointer nears its edge
         const r = cv.getBoundingClientRect();
@@ -285,7 +293,7 @@ export function MindmapView({ node, onSaved, canExport = true }: { node: NodeDet
         justDragged.current = true; setTimeout(() => { justDragged.current = false; }, 0);
         if (ev.type === "pointerup") {
           const pt = svgPoint(ev.clientX, ev.clientY);
-          const d = findDrop(posNow, content.root, barred, pt.x, pt.y);
+          const d = syncDrop(findDrop(posNow, content.root, barred, pt.x, pt.y));
           if (d) change((c) => { applyDrop(c, b.id, d); });
         }
       }
@@ -443,6 +451,7 @@ export function MindmapView({ node, onSaved, canExport = true }: { node: NodeDet
           <button onClick={() => setFit(!fit)} title={tr("Zwischen Einpassen und 100 % wechseln")}>{fit ? "100 %" : tr("Einpassen")}</button>
         </div>
       </header>
+      {node.sync_notes?.map((n) => <p key={n} className="mm-notice" role="status">{n}</p>)}
       <div className="mm-stage">
         <div className="mm-col">
         <div className={`mm-canvas${editing ? " editing" : ""}${drag ? " is-dragging" : ""}`} ref={wrap} onClick={() => editing && setSel(null)}>
@@ -464,11 +473,22 @@ export function MindmapView({ node, onSaved, canExport = true }: { node: NodeDet
                 <h3>{tr("Karte bearbeiten")}</h3>
                 <p className="muted">{tr("Knoten anklicken, um Titel, Farbe und Link zu setzen. Das orange + am Knoten legt einen Unterknoten an.")}</p>
                 <button className="primary" onClick={() => addChild(content.root.id)}>{tr("＋ Ast am Zentrum")}</button>
+                {content.sync && (
+                  <>
+                    <p className="sub">{tr("Aus Ordnern erzeugt")}</p>
+                    <p className="muted">{tr("Die Karte folgt den gewählten Ordnern und Seiten. Eigene Knoten bleiben erhalten.")}</p>
+                    <div className="mm-btns">
+                      <button onClick={() => setSources(true)}>{tr("Ordnerauswahl ändern …")}</button>
+                      <button onClick={() => change((c) => { delete c.sync; })}>{tr("Als normale Karte festhalten")}</button>
+                    </div>
+                  </>
+                )}
               </>
             ) : (
               <>
                 <h3>{tr("Knoten bearbeiten")}</h3>
-                <label>{tr("Titel")}<input value={selected.box.title} maxLength={200} onChange={(e) => edit(selected.box.id, (b) => { b.title = e.target.value; })} autoFocus /></label>
+                <label>{tr("Titel")}<input value={selected.box.title} maxLength={200} disabled={!!selected.box.src} onChange={(e) => edit(selected.box.id, (b) => { b.title = e.target.value; })} autoFocus={!selected.box.src} /></label>
+                {selected.box.src && <p className="muted">{tr("Titel und Link kommen aus Findus (Ordner oder Seite). Farbe und Icon kannst du setzen, Unterknoten hinzufügen und die Seite wechseln.")}</p>}
                 <p className="sub">{tr("Farbe")}</p>
                 <div className="mm-swatches">
                   <button aria-label={tr("Standard")} aria-pressed={!selected.box.color} className="std" onClick={() => edit(selected.box.id, (b) => { delete b.color; })} />
@@ -479,17 +499,17 @@ export function MindmapView({ node, onSaved, canExport = true }: { node: NodeDet
                   <button aria-label={tr("Kein Icon")} aria-pressed={!selected.box.icon} onClick={() => edit(selected.box.id, (b) => { delete b.icon; })}>∅</button>
                   {ICONS.map((i) => <button key={i} aria-label={i} title={i} aria-pressed={selected.box.icon === i} onClick={() => edit(selected.box.id, (b) => { b.icon = i; })}><svg viewBox="0 0 24 24"><path d={ICON_PATH[i]} /></svg></button>)}
                 </div>
-                <p className="sub">{tr("Klick auf den Knoten öffnet …")}</p>
-                <div className="mm-kinds">
+                {!selected.box.src && <p className="sub">{tr("Klick auf den Knoten öffnet …")}</p>}
+                {!selected.box.src && <div className="mm-kinds">
                   <button aria-pressed={!selected.box.link} onClick={() => edit(selected.box.id, (b) => { delete b.link; })}>{tr("nichts")}</button>
                   <button aria-pressed={selected.box.link?.type === "web"} onClick={() => edit(selected.box.id, (b) => { b.link = { type: "web", url: b.link?.type === "web" ? b.link.url : "https://" }; })}><svg viewBox="0 0 24 24"><path d={LINK_PATH.web} /></svg>{tr("Weboberfläche")}</button>
                   <button aria-pressed={!!selected.box.link && selected.box.link.type !== "web"} onClick={() => setPicker(true)}><svg viewBox="0 0 24 24"><path d={LINK_PATH.page} /></svg>{tr("Findus-Seite, Ordner, Karte …")}</button>
-                </div>
-                {selected.box.link?.type === "web" && (
+                </div>}
+                {!selected.box.src && selected.box.link?.type === "web" && (
                   <label>{tr("Adresse (URL)")}<input value={selected.box.link.url ?? ""} placeholder="https://server.example.lan" inputMode="url" onChange={(e) => edit(selected.box.id, (b) => { b.link = { type: "web", url: e.target.value }; })}
                     aria-invalid={!!selected.box.link.url && !/^https?:\/\/\S+$/i.test(selected.box.link.url)} /></label>
                 )}
-                {selected.box.link && selected.box.link.type !== "web" && (
+                {!selected.box.src && selected.box.link && selected.box.link.type !== "web" && (
                   <p className="mm-target"><svg viewBox="0 0 24 24" className={`link-${selected.box.link.type}`}><path d={LINK_PATH[selected.box.link.type]} /></svg>{tr(LINK_LABEL[selected.box.link.type])}: <strong>{selected.box.link.title || selected.box.link.target}</strong>{" "}
                     <button className="link" onClick={() => setPicker(true)}>{tr("ändern")}</button></p>
                 )}
@@ -499,12 +519,12 @@ export function MindmapView({ node, onSaved, canExport = true }: { node: NodeDet
                 </div>
                 {selected.parent && (
                   <div className="mm-btns">
-                    <button onClick={() => move(selected.box.id, -1)}>↑ {tr("Hoch")}</button>
-                    <button onClick={() => move(selected.box.id, 1)}>↓ {tr("Runter")}</button>
+                    {!selected.box.src && <button onClick={() => move(selected.box.id, -1)}>↑ {tr("Hoch")}</button>}
+                    {!selected.box.src && <button onClick={() => move(selected.box.id, 1)}>↓ {tr("Runter")}</button>}
                     {selected.depth === 1 && <button onClick={() => edit(selected.box.id, (b) => { b.side = b.side === "l" ? "r" : "l"; })}>⇄ {tr("Seite wechseln")}</button>}
                   </div>
                 )}
-                {selected.parent && (
+                {selected.parent && !selected.box.src && (
                   <label>{tr("Verschieben unter …")}
                     <select value="" onChange={(e) => e.target.value && moveUnder(selected.box.id, e.target.value)}>
                       <option value="">{tr("– wählen –")}</option>
@@ -524,12 +544,13 @@ export function MindmapView({ node, onSaved, canExport = true }: { node: NodeDet
                     {allBoxes.filter((b) => b.id !== selected.box.id && !content.cross.some((c) => c.from === selected.box.id && c.to === b.id)).map((b) => <option key={b.id} value={b.id}>{b.title || "–"}</option>)}
                   </select>
                 </label>
-                {selected.parent && <button className="danger" onClick={() => remove(selected.box.id)}>{tr("Knoten löschen")}</button>}
+                {selected.parent && !selected.box.src && <button className="danger" onClick={() => remove(selected.box.id)}>{tr("Knoten löschen")}</button>}
               </>
             )}
           </aside>
         )}
       </div>
+      {sources && content.sync && <SourceDialog mapId={node.id} marks={content.sync.marks} onClose={() => setSources(false)} onApply={(m) => change((c) => { c.sync = { marks: m }; })} />}
       {picker && selected && (
         <LinkPicker prev={selected.box.link?.target ? `/n/${selected.box.link.target}` : undefined} findusOnly
           onCancel={() => setPicker(false)}

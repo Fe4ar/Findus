@@ -48,6 +48,7 @@ export interface NodeDetail extends NodeSummary {
   permissions: { read: boolean; write: boolean; publish: boolean; manage: boolean };
   content?: object | null;
   content_html?: string;
+  sync_notes?: string[]; // maps built from folders: what could not be taken over (limits)
   versions?: FileVersion[];
 }
 

@@ -12,7 +12,7 @@ from rest_framework.response import Response
 COLORS = ("blau", "gruen", "orange", "rot", "violett", "grau")
 ICONS = ("server", "storage", "network", "cloud", "shield", "vm", "user", "mail", "phone", "printer", "database", "lock")
 NODE_LINKS = ("page", "folder", "file", "map")
-MAX_NODES, MAX_DEPTH, MAX_CROSS, MAX_TITLE, MAX_URL = 1500, 30, 300, 200, 2000
+MAX_NODES, MAX_DEPTH, MAX_CROSS, MAX_TITLE, MAX_URL, MAX_MARKS = 1500, 30, 300, 200, 2000, 2000
 
 
 def _err(msg):
@@ -78,6 +78,10 @@ def validate_mindmap(content):
             out["collapsed"] = True
         if (link := _link(raw.get("link"))):
             out["link"] = link
+        if raw.get("src"):
+            if not _uuid(raw["src"]):
+                _err("Ungültige Quelle.")
+            out["src"] = _uuid(raw["src"])
         kids = raw.get("children") or []
         if not isinstance(kids, list):
             _err("children muss eine Liste sein.")
@@ -92,7 +96,14 @@ def validate_mindmap(content):
         cross.append({"from": str(c["from"]), "to": str(c["to"]), "label": str(c.get("label") or "")[:60]})
     if len(cross) > MAX_CROSS:
         _err(f"Höchstens {MAX_CROSS} Querverbindungen.")
-    return {"root": root, "cross": cross}
+    result = {"root": root, "cross": cross}
+    sync = content.get("sync")
+    if sync:
+        marks = (sync.get("marks") if isinstance(sync, dict) else None) or {}
+        if not isinstance(marks, dict) or len(marks) > MAX_MARKS or any(not _uuid(k) for k in marks):
+            _err("Ungültige Ordnerauswahl.")
+        result["sync"] = {"marks": {_uuid(k): bool(v) for k, v in marks.items()}}
+    return result
 
 
 def mindmap_text(content):
@@ -102,9 +113,10 @@ def mindmap_text(content):
     def walk(b):
         if not isinstance(b, dict):
             return
-        parts.append(str(b.get("title") or ""))
+        if not b.get("src"):  # titles of synced boxes come from other nodes, whose readers differ: not searchable here
+            parts.append(str(b.get("title") or ""))
         link = b.get("link") or {}
-        if link.get("type") == "web":
+        if link.get("type") == "web" and not b.get("src"):
             parts.append(str(link.get("url") or ""))
         for c in b.get("children") or []:
             walk(c)
@@ -140,8 +152,13 @@ def export_map(request, node_id):
         raise NotFound()
     if not can_download(request.user):
         raise PermissionDenied("Export ist für dein Konto nicht freigegeben.")
+    from . import map_sync
     rev = node.revisions.first()
     content = (rev.content if rev else None) or {"root": {"id": "r", "title": node.title, "children": []}, "cross": []}
+    if content.get("sync"):  # the file is a snapshot: what this user may see now, without the link to the folders
+        fresh, _n, by_id = map_sync.refresh(node, content)
+        content = map_sync.prune(request.user, fresh, by_id)
+    content = map_sync.strip_sync(content)
     body = {"format": "findus-map", "version": 1, "title": node.title, "exported_at": datetime.now(_tz.utc).isoformat(timespec="seconds"),
             "root": content.get("root"), "cross": content.get("cross") or []}
     resp = HttpResponse(_json.dumps(body, ensure_ascii=False, indent=1), content_type="application/json; charset=utf-8")

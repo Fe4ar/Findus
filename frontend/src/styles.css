@@ -1170,3 +1170,17 @@ body.side-dragging { cursor: col-resize; user-select: none; }
 .mm-node.hit-cur .mm-box { stroke: var(--accent); stroke-width: 3.4; filter: drop-shadow(0 0 9px var(--accent)); }
 
 .mm-fold-all { display: inline-flex; gap: 4px; }
+
+/* map from folders */
+.mm-notice { margin: var(--space-2) 0; padding: var(--space-2) var(--space-3); border: 1px solid var(--accent); border-radius: var(--radius-sm); background: var(--accent-soft); }
+.mm-node[data-src="1"] .mm-box { stroke-dasharray: none; }
+dialog.new-map { width: min(36rem, calc(100vw - 2rem)); }
+.new-map label { display: grid; gap: 4px; margin: var(--space-2) 0; }
+.new-map label.check { display: flex; align-items: center; gap: 8px; }
+.src-box { max-height: 20rem; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: var(--space-2); background: var(--bg); }
+.src-tree, .src-tree ul { list-style: none; margin: 0; padding: 0; }
+.src-row { display: flex; align-items: center; gap: 4px; padding: 2px 0; }
+.src-row label { display: inline-flex; flex-direction: row; align-items: center; gap: 6px; margin: 0; cursor: pointer; }
+.src-row .twisty { width: 20px; padding: 0; border: 0; background: none; box-shadow: none; }
+.src-row .twisty.open svg { transform: rotate(90deg); }
+.twisty-space { display: inline-block; width: 20px; }

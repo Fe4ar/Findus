@@ -2,6 +2,10 @@
 
 All notable changes, newest first. Format after [Keep a Changelog](https://keepachangelog.com), versions follow [SemVer](https://semver.org).
 
+## [0.9.15] - 2026-12-16
+
+Maps from existing folders: "New map" can be built from folders and pages you tick in a tree. Folders become boxes, pages the leaves, each linking to its folder or page; the map follows renames, new and deleted items on its own, keeps boxes you add by hand (and colour, icon, folding of the synced ones), shows each reader only what they may read, and respects the 1500 box / 30 level limits with a message.
+
 ## [0.9.14] - 2026-12-11
 
 Maps: "Expand all" and "Collapse all" buttons (saved in edit mode, display only while viewing). Fix: files embedded in a page that was shared on its own (documents, images, draw.io) are now readable for the people the page is shared with; before they showed "(nicht verfügbar)".

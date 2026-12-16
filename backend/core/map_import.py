@@ -313,7 +313,9 @@ def from_findus_json(data, rep, resolve):
         _err("Das ist keine Findus-Karte (format fehlt).")
     if not isinstance(d.get("version"), int) or d["version"] > VERSION:
         _err("Die Datei stammt aus einer neueren Findus-Version.")
-    content = validate_mindmap({"root": d.get("root"), "cross": d.get("cross")})
+    content = validate_mindmap({"root": d.get("root"), "cross": d.get("cross")})  # a foreign "sync" or "src" is not read at all (ids are other instances' ids)
+    from .map_sync import strip_sync
+    content = strip_sync(content)
 
     def walk(b):
         link = b.get("link")
