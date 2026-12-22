@@ -8,7 +8,6 @@ import { NodeView } from "./NodeView";
 import { Dashboard, Recent } from "./Dashboard";
 import { Admin, AdminNav } from "./Admin";
 import { Faq } from "./Faq";
-import { TaskBoard } from "./TaskBoard";
 import { Search } from "./Search";
 import {
   currentPath, DocTab, loadTabs, MAX_TABS, newTabId, nodeIdOf, pinnedFirst, saveTabs, TabBar, TabContext, TabState, wantsNewTab,
@@ -20,7 +19,7 @@ import "./styles.css";
 import { tr, useLang, setLang, getLang, LANGS, Lang } from "./i18n";
 import { Explorer } from "./Explorer";
 
-// Top-level tabs: "overview", "team-<id>" (one per team, its area), "wiki" (areas outside every team), "tasks",
+// Top-level tabs: "overview", "team-<id>" (one per team, its area), "wiki" (areas outside every team),
 // "faq" (Alle Anwender, the public areas) and "admin" (not in the bar).
 type Tab = string;
 const teamLabel = (name: string) => (/^team\b/i.test(name) ? name : tr("Team {name}", { name }));
@@ -34,15 +33,23 @@ function tabsFor(me: Me): NavTab[] {
     ...(nav.private ? [{ id: "private", label: tr("Privat"), path: `/n/${nav.private}` }] : []),
     ...(on("wiki") ? nav.teams.map((t) => ({ id: `team-${t.id}`, label: teamLabel(t.name), path: `/n/${t.area}`, team: true })) : []),
     ...(on("wiki") && nav.other ? [{ id: "wiki", label: tr("Wiki"), path: "/wiki" }] : []),
-    ...(on("tasks") ? [{ id: "tasks", label: tr("Aufgaben"), path: "/aufgaben" }] : []),
     ...(on("faq") ? [{ id: "faq", label: tr("Alle Anwender"), path: "/anwender" }] : []),
     ...extensions.filter((e) => e.show(me)).map((e) => ({ id: e.id, label: e.label, path: e.path })),
   ];
 }
 
 
-// The Netzwerk tab is gone (0.9.12, replaced by maps in the wiki): old /netzwerk and /karte links lead to the overview.
-if (/^\/(netzwerk|karte)/.test(location.pathname)) history.replaceState(null, "", "/");
+// "?next=/n/<id>": the app opens that internal path (after the login, if there is none yet); anything else is ignored (no open redirect).
+function safeNext(raw: string | null): string | null {
+  if (!raw || raw[0] !== "/" || raw[1] === "/" || raw[1] === "\\" || /[\u0000-\u001f\\]/.test(raw)) return null;
+  try { const u = new URL(raw, location.origin); return u.origin === location.origin ? u.pathname + u.search + u.hash : null; } catch { return null; }
+}
+{
+  const next = safeNext(new URLSearchParams(location.search).get("next"));
+  if (next) history.replaceState(null, "", next);
+}
+// The Netzwerk tab (0.9.12) and the Aufgaben tab (1.0.0) are gone: old /netzwerk, /karte and /aufgaben links lead to the overview.
+if (/^\/(netzwerk|karte|aufgaben)/.test(location.pathname)) history.replaceState(null, "", "/");
 
 
 
@@ -53,14 +60,13 @@ function sectionOf(path: string, nodeTab: Tab | undefined): Tab {
   if (p.startsWith("/wiki")) return "wiki";
   if (p.startsWith("/anwender")) return "faq";
   if (p.startsWith("/verwaltung")) return "admin";
-  if (p.startsWith("/aufgaben")) return "tasks";
   const ext = extensions.find((e) => p.startsWith(e.path));
   if (ext) return ext.id;
   return "overview";
 }
 
 // Paths a Ctrl/middle click may open as an in-app tab; everything else (downloads, admin, editors) stays native.
-const TAB_PATH = /^\/(?:$|n\/|wiki|verwaltung|aufgaben|anwender)/;
+const TAB_PATH = /^\/(?:$|n\/|wiki|verwaltung|anwender)/;
 
 // The running version (from /api/health, the same source as VERSION), shown next to the logo for everybody.
 let versionPromise: Promise<string> | null = null;
@@ -295,7 +301,7 @@ function App() {
   // Tabs of a function the user's teams do not have (any more) are dropped, so nothing of it stays visible.
   useEffect(() => {
     if (!me?.features) return;
-    const ok = (p: string) => !(p.startsWith("/aufgaben") && !me.features!.includes("tasks")) && !/^\/(netzwerk|karte)/.test(p);
+    const ok = (p: string) => !/^\/(netzwerk|karte|aufgaben)/.test(p);
     setState((s) => {
       if (s.tabs.every((t) => ok(t.path))) return s;
       const kept = s.tabs.filter((t) => ok(t.path));
@@ -410,8 +416,8 @@ function App() {
   if (me.must_change_password) return <ForcedPassword onDone={applyMe} onLogout={async () => { await api("/api/auth/logout", { method: "POST" }); setMe({ authenticated: false }); }} />;
   // Anonymous visitors only get the wiki tree with the public areas, and a single view without the tab bar.
   const rawSection = sectionOf(activePath, openId ? areaTab[openId] ?? lastTab.current : undefined);
-  const section: Tab = rawSection === "tasks" && !me.features?.includes("tasks") ? "overview" : rawSection;
-  lastTab.current = section === "admin" || section === "overview" || section === "tasks" || extensions.some((e) => e.id === section) ? lastTab.current : section;
+  const section: Tab = rawSection;
+  lastTab.current = section === "admin" || section === "overview" || extensions.some((e) => e.id === section) ? lastTab.current : section;
   const tabs = tabsFor(me);
   const team = me.nav?.teams.find((t) => `team-${t.id}` === section);
   // The tree sidebar (wiki, team, private, FAQ) can be folded away; the classic view puts the explorer to its right (combined view).
@@ -476,8 +482,7 @@ function View({ path, anon, me, go, changed, onTree }: { path: string; anon: boo
   if (p.startsWith("/verwaltung") && !anon) return <Admin me={me} path={path} go={go} />;
   const ext = extensions.find((e) => p.startsWith(e.path));
   if (ext && !anon && ext.show(me)) return <>{ext.render()}</>;
-  if (p.startsWith("/aufgaben") && !anon && me.features?.includes("tasks")) return <><h1>{tr("Aufgaben")}</h1><TaskBoard /></>;
-  if (p.startsWith("/n/") && id) return <NodeView key={id} id={id} onSelect={(nid) => go(nid ? `/n/${nid}` : "/wiki")} onChanged={changed} explorer={explorer} onTree={onTree} canExport={!!me.can_download} incoming={id === me.nav?.private ? "user" : me.nav?.teams.some((t) => t.area === id) ? "team" : undefined} />;
+  if (p.startsWith("/n/") && id) return <NodeView key={id} id={id} onSelect={(nid) => go(nid ? `/n/${nid}` : "/wiki")} onHome={() => go("/")} onChanged={changed} explorer={explorer} onTree={onTree} canExport={!!me.can_download} incoming={id === me.nav?.private ? "user" : me.nav?.teams.some((t) => t.area === id) ? "team" : undefined} />;
   if (p.startsWith("/anwender")) return <Faq onSelect={(nid) => go(`/n/${nid}`)} />;
   if (p.startsWith("/wiki") && explorer) return <Explorer node={null} onSelect={(nid) => go(nid ? `/n/${nid}` : "/wiki")} onChanged={changed} onTree={onTree} canExport={!!me.can_download} />;
   if (p.startsWith("/wiki")) {
@@ -494,7 +499,6 @@ function View({ path, anon, me, go, changed, onTree }: { path: string; anon: boo
       <h1>{tr("Übersicht")}</h1>
       {home?.render()}
       <div className="ov-grid">
-        {me.features?.includes("tasks") && <section className="ov-box"><h2>{tr("Meine Aufgaben")}</h2><TaskBoard compact go={go} /></section>}
         <Recent />
         <section className="ov-box ov-wide"><Dashboard /></section>
       </div>

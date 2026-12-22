@@ -198,7 +198,7 @@ class UserSettings(models.Model):
     must_change_password = models.BooleanField(default=False)
 
 
-OPT_IN_FEATURES = ("tasks",)
+OPT_IN_FEATURES = ()  # functions that stay off for a new team until an admin releases them (none at the moment)
 
 
 def default_disabled_features():
@@ -220,8 +220,7 @@ class Team(models.Model):
     # older than file_keep_days AND no longer among the newest file_keep_versions of its file.
     file_keep_versions = models.PositiveIntegerField(null=True, blank=True)
     file_keep_days = models.PositiveIntegerField(null=True, blank=True)
-    # Functions switched off for this team (keys of features.FEATURES). Aufgaben and Netzwerk are off until an admin
-    # releases them (OPT_IN), everything else is on until an admin switches it off.
+    # Functions switched off for this team (keys of features.FEATURES). Everything is on until an admin switches it off.
     disabled_features = ArrayField(models.CharField(max_length=20), default=default_disabled_features, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -315,44 +314,10 @@ class WopiLock(models.Model):
     node = models.OneToOneField(Node, on_delete=models.CASCADE, related_name="wopi_lock")
     lock = models.CharField(max_length=1024)
     expires = models.DateTimeField()
-class TaskSection(models.Model):
-    """A named section of one user's task board (Findus only; Todoist does not know it)."""
-    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="task_sections")
-    title = models.CharField(max_length=100)
-    position = models.PositiveIntegerField(default=0)
-
-    class Meta:
-        ordering = ["position", "id"]
-
-
-class Task(models.Model):
-    """A to-do item of one user. Others may have created it for them; private ones are hidden from teammates."""
-    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name="tasks")
-    created_by = models.ForeignKey(User, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
-    title = models.CharField(max_length=200)
-    notes = models.TextField(blank=True)
-    due = models.DateField(null=True, blank=True)
-    private = models.BooleanField(default=False)
-    section = models.ForeignKey(TaskSection, null=True, blank=True, on_delete=models.SET_NULL, related_name="tasks")  # null = "Ohne Bereich"
-    position = models.PositiveIntegerField(default=0)  # order inside the section; ties fall back to the old order (due, newest)
-    done_at = models.DateTimeField(null=True, blank=True)
-    created_at = models.DateTimeField(auto_now_add=True)
-    updated_at = models.DateTimeField(auto_now=True)  # the later change wins when Findus and Todoist disagree
-
-
-class TaskEvent(models.Model):
-    """Notes in a task's history: what the Todoist sync did to it (taken over, conflicts, unlinked)."""
-    task = models.ForeignKey(Task, on_delete=models.CASCADE, related_name="events")
-    at = models.DateTimeField(auto_now_add=True)
-    text = models.CharField(max_length=300)
-
-    class Meta:
-        ordering = ["-at", "-id"]
 
 
 class IntegrationSettings(models.Model):
-    """Single row (pk=1): global switches of the administration for the optional integrations."""
-    todoist_allowed = models.BooleanField(default=True)
+    """Single row (pk=1): global settings of the administration (user retention, idle sign-out)."""
     # How long a deleted user and their personal area are kept before they are removed for good.
     user_retention_days = models.PositiveIntegerField(default=30)
     # Automatic sign-out after this many minutes without a request (rolling session); 0 = off. Default 4 hours.
@@ -367,37 +332,3 @@ class IntegrationSettings(models.Model):
     def retention_days(cls):
         row = cls.objects.filter(pk=1).first()
         return row.user_retention_days if row else 30
-
-    @classmethod
-    def allowed(cls):
-        row = cls.objects.filter(pk=1).first()
-        return row.todoist_allowed if row else True
-
-
-class TodoistLink(models.Model):
-    """A user's connection to Todoist. The API token is stored encrypted (core/todoist.py) and never returned by the API."""
-    user = models.OneToOneField(User, on_delete=models.CASCADE, related_name="todoist")
-    token_enc = models.TextField()
-    connected_at = models.DateTimeField()
-    project_id = models.CharField(max_length=40)
-    project_name = models.CharField(max_length=200)
-    sync_token = models.TextField(blank=True)  # Todoist's incremental sync token; empty = read everything once
-    include_private = models.BooleanField(default=False)  # also mirror tasks marked private in Findus
-    import_new = models.BooleanField(default=True)  # tasks created in the Todoist project become Findus tasks
-    last_sync_at = models.DateTimeField(null=True, blank=True)
-    last_error = models.CharField(max_length=300, blank=True)
-    last_error_at = models.DateTimeField(null=True, blank=True)
-    syncing = models.BooleanField(default=False)  # a run is going on (guards against two runs at once)
-    sync_started_at = models.DateTimeField(null=True, blank=True)
-
-
-class TodoistItem(models.Model):
-    """Links one Findus task to one Todoist task of the project; state = values at the last sync (basis for the merge).
-    Without a task (it was deleted in Findus) the row only stops the Todoist task from being imported again."""
-    link = models.ForeignKey(TodoistLink, on_delete=models.CASCADE, related_name="items")
-    todoist_id = models.CharField(max_length=40)
-    task = models.OneToOneField(Task, null=True, blank=True, on_delete=models.SET_NULL, related_name="todoist_item")
-    state = models.JSONField(default=dict)
-
-    class Meta:
-        constraints = [models.UniqueConstraint(fields=["link", "todoist_id"], name="core_todoistitem_unique")]

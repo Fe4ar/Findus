@@ -1,6 +1,6 @@
 # Findus
 
-[![Version](https://img.shields.io/badge/version-0.9.15-orange)](https://github.com/Fe4ar/Findus/releases/latest)
+[![Version](https://img.shields.io/badge/version-1.0.0-orange)](https://github.com/Fe4ar/Findus/releases/latest)
 [![License](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
 
 **English** · [Deutsch](#deutsch)
@@ -12,7 +12,7 @@ with Docker; nothing calls external services.
 
 > **Status:** private preview. Try the [demo](#demo) (static, fictional data, no backend).
 
-## Current version: <!--v-->0.9.15<!--/v--> · [Changelog](CHANGELOG.md)
+## Current version: <!--v-->1.0.0<!--/v--> · [Changelog](CHANGELOG.md)
 
 The latest stable release is shown in the badge above and on the [Releases](https://github.com/Fe4ar/Findus/releases) page;
 every release lists what changed in the [Changelog](CHANGELOG.md).
@@ -35,11 +35,13 @@ every release lists what changed in the [Changelog](CHANGELOG.md).
 - Mind maps next to pages and folders: a centre box and branches left and right to any depth, with colour, icon and a link per box (web address, page, folder, file or another map) that opens on click
 - "See also" arrows between any two boxes; edited in place, versioned with history, searchable, with the rights of their folder
 
+![Mind map](docs/screenshots/karte-dunkel.png)
+
 **Teams and permissions**
 - Teams with their own knowledge area, members, leaders and a read or read/write right per member; a team may start empty
 - A team's leader shares a folder with other teams (read or edit, shown by a small icon); a personal private area per user that nobody else, not even an admin, can read
 - Permissions per group with inheritance down the tree, per-user download/export right, audit log
-- Functions per team (wiki, FAQ, tasks, export) can be switched on and off; team leaders manage their own
+- Functions per team (wiki, FAQ, export) can be switched on and off; team leaders manage their own
 - Trash per team with retention and a purge timer; page view counter and statistics
 - Own password change in the profile; login lock after repeated failures (per user and address), HSTS and a strict Content-Security-Policy, document servers only for signed-in users
 
@@ -55,8 +57,8 @@ every release lists what changed in the [Changelog](CHANGELOG.md).
 ![FAQ](docs/screenshots/faq-suche-dunkel.png)
 
 **Everyday use**
-- Task list per user with sections, drag & drop and a menu fallback, tasks for teammates, optional two-way sync with a personal Todoist project (API token stored encrypted)
 - Dashboard of internal services with online status; personal, team and global shortcuts; "recently visited"
+- "Copy link" on pages, files, maps and folders: a stable address by object id for colleagues; it grants nothing, the usual rights apply (otherwise a short "no permission" page)
 - In-app tabs (pin, reorder, split view), light, dark and system theme per user, keyboard friendly dialogs
 - Administration for users, teams, trash, audit log and system status; backup and restore scripts, isolated test stack
 
@@ -119,7 +121,7 @@ Wiki-Seiten, Dateien mit Versionen, Office-Dokumente im Browser (OnlyOffice), Sc
 mit Links, Teams mit eigenen Wissensbereichen und Rechten sowie ein öffentliches FAQ für Anwender.
 Alles läuft auf dem eigenen Server, ohne externe Dienste.
 
-**Aktuelle Version: <!--v-->0.9.15<!--/v-->** – was neu ist, steht im [Changelog](CHANGELOG.md) und bei den [Releases](https://github.com/Fe4ar/Findus/releases).
+**Aktuelle Version: <!--v-->1.0.0<!--/v-->** – was neu ist, steht im [Changelog](CHANGELOG.md) und bei den [Releases](https://github.com/Fe4ar/Findus/releases).
 Die Bilder oben zeigen eine Testinstanz mit erfundenen Daten, hier im dunklen Design; das helle Design gibt es zusätzlich.
 
 **Schnellstart:** `.env.example` nach `.env` kopieren und Secrets setzen, `docker compose up -d --build`,

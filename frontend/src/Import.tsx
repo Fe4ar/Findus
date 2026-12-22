@@ -3,7 +3,7 @@ import { api, ApiError, formatSize } from "./api";
 import { Icon } from "./Icons";
 import { tr } from "./i18n";
 
-// Folder import: the browser reads the local folder, the files go up one by one (progress, report); the server creates
+// Folder and file import: the browser reads the local folder (or the chosen files), the files go up one by one (progress, report); the server creates
 // the folders, cleans the names and refuses odd paths. Limits keep a wrong click from filling the wiki.
 const MAX_FILES = 500, MAX_FILE_MB = 200, MAX_TOTAL_MB = 1024, PARALLEL = 3;
 const IGNORED = /(^|\/)(\.DS_Store|Thumbs\.db|desktop\.ini)$/i;
@@ -80,7 +80,7 @@ export function ImportDialog({ parent, title, onClose, onDone }: { parent: strin
     <dialog ref={ref} className="dialog modal wide" aria-label={tr("Ordner importieren")} onClose={onClose}
       onCancel={(e) => { if (running) e.preventDefault(); }}>
       <h2>{tr("Ordner importieren")}</h2>
-      <p className="muted">{tr("Ziel:")}{" "}<strong>{title}</strong>{tr(". Unterordner werden zu Ordnern, Dateien zu Dokumenten darin. Gleiche Dateinamen bekommen eine neue Version.")}</p>
+      <p className="muted">{tr("Ziel:")}{" "}<strong>{title}</strong>{tr(". Unterordner werden zu Ordnern, Dateien zu Dokumenten darin (auch einzelne Dateien ohne Ordner). Gleiche Dateinamen bekommen eine neue Version.")}</p>
       {!report && (
         <div className={`dropzone${drag ? " over" : ""}`}
           onDragOver={(e) => { e.preventDefault(); setDrag(true); }} onDragLeave={() => setDrag(false)}
@@ -91,7 +91,15 @@ export function ImportDialog({ parent, title, onClose, onDone }: { parent: strin
             take(out);
           }}>
           <Icon name="upload" size={28} />
-          <p>{tr("Ordner hierher ziehen oder")}</p>
+          <p>{tr("Ordner oder Dateien hierher ziehen oder")}</p>
+          <div className="actions">
+          <label className="button">{tr("Dateien wählen …")}<input type="file" hidden disabled={running} multiple
+              onChange={(e) => {
+                const files = Array.from(e.target.files ?? []);
+                e.target.value = "";
+                take(files.map((f) => ({ file: f, path: f.name })));
+              }} />
+          </label>
           <label className="button">{tr("Ordner wählen …")}<input type="file" hidden disabled={running} {...({ webkitdirectory: "", directory: "" } as object)} multiple
               onChange={(e) => {
                 const files = Array.from(e.target.files ?? []);
@@ -99,6 +107,7 @@ export function ImportDialog({ parent, title, onClose, onDone }: { parent: strin
                 take(files.map((f) => ({ file: f, path: (f as any).webkitRelativePath || f.name })));
               }} />
           </label>
+          </div>
         </div>
       )}
       {!!items.length && !report && (

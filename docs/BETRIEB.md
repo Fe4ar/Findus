@@ -43,3 +43,9 @@
 - Papierkorb: Gelöschtes bleibt je Team (Standard 40 Tage) und wird vom Timer endgültig gelöscht, ebenso Seitenaufrufe nach 90 Tagen.
   Einrichten: `scripts/install-timers.sh` (siehe oben).
   Probelauf: `docker compose exec web python manage.py purge_trash --dry-run`.
+
+## Inhalte per Link weitergeben
+- „Link kopieren“ steht in der Aktionsleiste von Seite, Datei, Karte und Ordner. Der Link (`https://<Host>/n/<Objekt-ID>`) bleibt beim Umbenennen und Verschieben gültig.
+- Der Link gibt nichts frei: kein Token, keine öffentliche Freigabe. Wer ihn öffnet, braucht die üblichen Rechte (Team, Freigabe, Ordnerrechte).
+- Ohne Anmeldung kommt zuerst die Anmeldung, danach das Ziel. Eine Adresse mit `?next=/n/…` wird nur befolgt, wenn sie ein interner Pfad ist.
+- Angemeldet ohne Recht (auch bei fremden privaten Bereichen) und bei nicht vorhandenen Objekten erscheint dieselbe Seite „Keine Berechtigung“ mit dem Hinweis, den Administrator oder den Ersteller bzw. Besitzer um Freigabe zu bitten. Sie verrät nichts über das Objekt; die API antwortet wie bisher mit 404.

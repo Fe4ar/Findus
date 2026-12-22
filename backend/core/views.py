@@ -39,7 +39,10 @@ def sanitize(html):
 
 
 def node_or_404(user, node_id, action=READ):
-    node = get_object_or_404(Node.objects.select_related("parent", "created_by", "updated_by"), pk=node_id)
+    try:  # the same bare 404 for "missing" and "no right": the message must not tell whether an object exists
+        node = Node.objects.select_related("parent", "created_by", "updated_by").get(pk=node_id)
+    except Node.DoesNotExist:
+        raise NotFound()
     # Unreadable and deleted look the same as missing.
     if any(n.deleted_at for n in [node, *node.ancestors()]) or not can(user, READ, node):
         raise NotFound()
@@ -215,7 +218,7 @@ def me_data(user):
     return {"authenticated": True, "username": user.get_username(), "name": user_name(user),
             "is_superuser": user.is_superuser, "is_admin": is_admin(user), "can_create_area": can(user, WRITE) and "wiki" in enabled(user),
             "can_overview": can(user, READ),
-            "can_download": can_download(user), "collabora": bool(settings.COLLABORA_UPSTREAM), "features": sorted(enabled(user)), "nav": nav_data(user), "todoist": IntegrationSettings.allowed(), "idle_logout_minutes": IntegrationSettings.idle_minutes(), "teams": [{"id": m.team_id, "name": m.team.name, "leader": m.is_leader, "can_write": m.is_leader or m.can_write}
+            "can_download": can_download(user), "collabora": bool(settings.COLLABORA_UPSTREAM), "features": sorted(enabled(user)), "nav": nav_data(user), "idle_logout_minutes": IntegrationSettings.idle_minutes(), "teams": [{"id": m.team_id, "name": m.team.name, "leader": m.is_leader, "can_write": m.is_leader or m.can_write}
                       for m in user.team_memberships.select_related("team")],
             "theme": getattr(getattr(user, "findus_settings", None), "theme", "auto"),
             "language": getattr(getattr(user, "findus_settings", None), "language", "de"),

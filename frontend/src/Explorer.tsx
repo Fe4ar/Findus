@@ -3,6 +3,7 @@ import { api, ApiError, formatDate, formatSize, Kind, NodeDetail, NodeSummary } 
 import { ask, confirmDialog, notify } from "./Dialog";
 import { Icon } from "./Icons";
 import { ImportDialog } from "./Import";
+import { CopyLink } from "./CopyLink";
 import { MapImportDialog } from "./MapImport";
 import { NewMapDialog } from "./MapSources";
 import { uploadFile } from "./FileView";
@@ -241,6 +242,7 @@ export function Explorer({ node, onSelect, onChanged, onTree, canExport = false,
           <button type="button" className="icon-btn" aria-pressed={layout === "icons"} title={tr("Große Symbole")} aria-label={tr("Große Symbole")} onClick={() => setLayout("icons")}><Icon name="grid" /></button>
           <button type="button" className="icon-btn" aria-pressed={layout === "list"} title={tr("Liste")} aria-label={tr("Liste")} onClick={() => setLayout("list")}><Icon name="list" /></button>
         </span>
+        {node && <CopyLink id={node.id} />}
         {writable && (
           <span className="ex-new">
             <button type="button" className="primary" aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu(!menu)}><Icon name="plus" size={14} /> {tr("Neu")}</button>

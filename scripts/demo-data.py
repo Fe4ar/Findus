@@ -78,7 +78,7 @@ def get(path):
 
 for p in ("/api/services", "/api/pages"):
     get(p)
-queue = get("/api/tree?space=wiki") + get("/api/tree?space=karte")
+queue = get("/api/tree?space=wiki")
 while queue:
     n = queue.pop(0)
     get(f"/api/nodes/{n['id']}")

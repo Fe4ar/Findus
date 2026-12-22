@@ -276,7 +276,6 @@ function Teams({ me, go }: { me: Me; go: (p: string) => void }) {
 const FEATURE_LABELS: Record<string, [string, string]> = {
   wiki: ["Wiki", "Reiter Wiki, Seiten und Dateien der Teambereiche"],
   faq: ["FAQ", "öffentliche FAQ-Bereiche lesen und bearbeiten"],
-  tasks: ["Aufgaben", "Reiter Aufgaben und „Meine Aufgaben“ auf der Übersicht"],
   export: ["Export", "Download und Export als PDF oder Markdown"],
 };
 
@@ -332,7 +331,7 @@ function TeamDialog({ team, admin, onClose, onSaved, go }: { go: (p: string) => 
               <span><strong>{tr(label)}</strong><span className="muted"> {tr(hint)}</span></span>
             </label>
           ))}
-          <p className="muted">{tr("Aufgaben sind aus, bis du sie hier für das Team freigibst. Wer in mehreren Teams ist, hat eine Funktion, sobald ein Team sie aktiviert. Admins haben immer alles. „Speichern“ wendet die Auswahl an.")}</p>
+          <p className="muted">{tr("Wer in mehreren Teams ist, hat eine Funktion, sobald ein Team sie aktiviert. Admins haben immer alles. „Speichern“ wendet die Auswahl an.")}</p>
           <div className="actions"><span className="spacer" /><button className="primary" onClick={save}>{tr("Speichern")}</button></div>
         </fieldset>
       ) : <>
@@ -595,12 +594,11 @@ function Info() {
 
 function System() {
   const [d, setD] = useState<any>(null);
-  const [integ, setInteg] = useState<{ todoist_allowed: boolean; todoist_links: number } | null>(null);
   const [keep, setKeep] = useState<number | null>(null);
   const [idle, setIdle] = useState<number | null>(null); // minutes, 0 = off; edited in hours
   useEffect(() => { api<{ minutes: number }>("/api/admin/idle-logout").then((r) => setIdle(r.minutes)).catch(err); }, []);
   useEffect(() => { api<{ user_retention_days: number }>("/api/admin/retention").then((r) => setKeep(r.user_retention_days)).catch(err); }, []);
-  useEffect(() => { api("/api/admin/system").then(setD).catch(err); api<typeof integ>("/api/admin/integrations").then(setInteg).catch(err); }, []);
+  useEffect(() => { api("/api/admin/system").then(setD).catch(err); }, []);
   if (!d) return <p className="muted">{tr("Lade …")}</p>;
   const labels: Record<string, string> = { users: tr("Benutzer"), teams: tr("Teams"), nodes: tr("Seiten, Ordner, Dateien"), trashed: tr("im Papierkorb"), files: tr("Dateiversionen"), revisions: tr("Seitenversionen"), audit: tr("Protokolleinträge") };
   return (
@@ -615,15 +613,6 @@ function System() {
         <dt>{tr("Django")}</dt><dd>{d.django}</dd><dt>{tr("Python")}</dt><dd>{d.python}</dd><dt>{tr("Papierkorb-Frist (Standard)")}</dt><dd>{d.default_trash_days} {tr("Tage")}</dd>
         <dt>{tr("Serverzeit")}</dt><dd>{formatDate(d.now)}</dd>
       </dl>
-      {integ && (
-        <fieldset className="feature-list">
-          <legend>{tr("Integrationen")}</legend>
-          <label className="check-row">
-            <input type="checkbox" checked={integ.todoist_allowed} onChange={(e) => api<typeof integ>("/api/admin/integrations", { method: "PUT", body: { todoist_allowed: e.target.checked } }).then(setInteg).catch(err)} />
-            <span><strong>{tr("Todoist-Integration erlauben")}</strong><span className="muted"> {tr("Benutzer können ihr Todoist-Konto verbinden (Team-Funktion „Aufgaben“ vorausgesetzt).")}{" "}{integ.todoist_links} {tr("verbunden. Ausgeschaltet ruht der Abgleich für alle.")}</span></span>
-          </label>
-        </fieldset>
-      )}
       {idle !== null && (
         <fieldset className="feature-list">
           <legend>{tr("Anmeldung")}</legend>
@@ -644,7 +633,7 @@ function System() {
           </label>
         </fieldset>
       )}
-      <p className="muted">{tr("Papierkorb leeren übernimmt der Timer")}{" "}<code>findus-purge.timer</code>{tr("; Datenbank und Dateien sichert")}{" "}<code>findus-backup.timer</code>{tr("; der Todoist-Abgleich läuft über")}{" "}<code>findus-todoist.timer</code> {tr("alle 5 Minuten.")}</p>
+      <p className="muted">{tr("Papierkorb leeren übernimmt der Timer")}{" "}<code>findus-purge.timer</code>{tr("; Datenbank und Dateien sichert")}{" "}<code>findus-backup.timer</code></p>
     </>
   );
 }

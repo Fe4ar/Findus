@@ -2,6 +2,27 @@
 
 All notable changes, newest first. Format after [Keep a Changelog](https://keepachangelog.com), versions follow [SemVer](https://semver.org).
 
+## [1.0.0] - 2026-12-23
+
+> **WARNING, irreversible: tasks and Todoist links are deleted.** Migration 0039 drops the whole task list (tasks, sections, task history) and every Todoist connection including the stored API tokens. It cannot be rolled back. **Take a backup before updating** (`scripts/backup.sh`). *Aufgaben und Todoist-Verknüpfungen werden gelöscht, vorher Backup; die Aufgaben in Todoist selbst bleiben unberührt.* The tasks in Todoist itself are not touched.
+
+### Removed
+- Tasks and Todoist, completely: the "Aufgaben" tab, the task list, "Meine Aufgaben" on the overview, sections, assignments, the task history, the Todoist sync (cron/timer `findus-todoist`, management command `todoist_sync`), the encrypted Todoist tokens, the admin switch "Todoist-Integration erlauben", the "Integrationen" entry in the account menu and the team function "Aufgaben" (with its opt-in logic). The routes `/api/tasks*` and `/api/integrations*` are gone (404), `/aufgaben` leads to the overview. The settings `INTEGRATION_KEY` and `FINDUS_URL` and the dependency `cryptography` are no longer needed. `scripts/install-timers.sh` takes an installed `findus-todoist` timer out. The team functions are now Wiki, FAQ and Export
+- Leftovers of the old network tab: the network test map in the demo data, unused network texts in the English translation
+
+### Changed
+- Pages, files and maps: the info box with "Erstellt / Zuletzt geändert" now only appears in the "Versionen" tab; "Inhalt" uses the full width. "Eigenschaften bearbeiten" (title, description, tags, status) moved to the action bar next to "Bearbeiten" and the export links and opens a dialog; it stays in the info box of the "Versionen" tab too. Folders and areas keep their info box
+
+### Added
+- Share by link: "Link kopieren" in the action bar of pages, files, maps and folders copies a stable direct address built from the object id (renaming or moving does not break it); it goes straight into the clipboard with a "Link kopiert" toast, no window (without the Clipboard API, i.e. plain HTTP, via a hidden textarea; only if both fail an error toast). The link grants nothing: no token, no public release, only the existing rights count. Signed out, the login comes first and then the target opens (a `?next=` address is followed only when it is an internal path). Signed in without the right, a friendly "Keine Berechtigung" page explains whom to ask; it is the same page for objects that do not exist and shows nothing about the object (no title, owner or area). The API answers 404 as before
+- Import: "Dateien wählen …" next to the folder choice in the import dialog; dragging single files works as well. Single files land as documents in the target folder, the same name becomes a new version, as with a folder import
+
+### Documentation
+- README screenshots renewed (overview, page, mind map, rights, teams, users, audit log, statistics, FAQ portal); no network tab, no tasks
+
+### Database
+- Migration 0039 (irreversible): deletes the tables of tasks, task sections, task history, Todoist links and Todoist items, drops the Todoist switch from the settings row and removes the old "tasks" flag from the teams
+
 ## [0.9.15] - 2026-12-16
 
 Maps from existing folders: "New map" can be built from folders and pages you tick in a tree. Folders become boxes, pages the leaves, each linking to its folder or page; the map follows renames, new and deleted items on its own, keeps boxes you add by hand (and colour, icon, folding of the synced ones), shows each reader only what they may read, and respects the 1500 box / 30 level limits with a message.

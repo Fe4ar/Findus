@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import admin_api, shares, dashboard, integrations, public, stats, export, files, folders_io, maps, search, services, tasks, views, wopi
+from . import admin_api, shares, dashboard, public, stats, export, files, folders_io, maps, search, services, views, wopi
 
 urlpatterns = [
     path("api/health", views.health),
@@ -11,18 +11,6 @@ urlpatterns = [
     path("api/auth/me", views.auth_me),
     path("api/auth/settings", views.auth_settings),
     path("api/services", services.services),
-    path("api/tasks", tasks.task_list),
-    path("api/tasks/people", tasks.task_people),
-    path("api/tasks/sections", tasks.section_list),
-    path("api/tasks/sections/<int:section_id>", tasks.section_edit),
-    path("api/tasks/sections/<int:section_id>/move", tasks.section_move),
-    path("api/tasks/<int:task_id>/move", tasks.task_move),
-    path("api/tasks/<int:task_id>/history", tasks.task_history),
-    path("api/integrations/todoist", integrations.todoist_link),
-    path("api/integrations/todoist/projects", integrations.todoist_projects),
-    path("api/integrations/todoist/sync", integrations.todoist_sync_now),
-    path("api/admin/integrations", integrations.admin_integrations),
-    path("api/tasks/<int:task_id>", tasks.task_edit),
     path("api/nodes/<uuid:node_id>/export", export.export_node),
     path("api/search", search.search),
     path("api/nodes/<uuid:node_id>/view", stats.record_view),

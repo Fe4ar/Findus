@@ -71,7 +71,6 @@ function useTabLabel(path: string, version: number) {
       const p = path.split("?")[0];
       setLabel(p === "/" ? { icon: "🏠", title: tr("Übersicht") }
         : p.startsWith("/verwaltung") ? { icon: "gear", title: tr("Verwaltung") }
-        : p.startsWith("/aufgaben") ? { icon: "✅", title: tr("Aufgaben") }
         : p.startsWith("/anwender") ? { icon: "❓", title: tr("Alle Anwender") }
         : extensions.find((e) => p.startsWith(e.path)) ? { icon: "", title: extensions.find((e) => p.startsWith(e.path))!.label }
         : { icon: "📚", title: tr("Wiki") });
@@ -81,7 +80,7 @@ function useTabLabel(path: string, version: number) {
     if (!titles.has(key)) {
       titles.set(key, api<NodeDetail>(`/api/nodes/${id}`)
         .then((n) => ({ icon: ICONS[n.kind] ?? "📄", title: n.title }))
-        .catch(() => ({ icon: "⚠️", title: tr("Nicht gefunden") })));
+        .catch(() => ({ icon: "⚠️", title: tr("Keine Berechtigung") })));
     }
     let alive = true;
     titles.get(key)!.then((l) => alive && setLabel(l));

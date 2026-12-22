@@ -1,3 +1,5 @@
+import { PropsButton } from "./NodeProps";
+import { CopyLink } from "./CopyLink";
 import { useEffect, useState } from "react";
 import { api, ApiError, formatSize, NodeDetail } from "./api";
 import { OnlyOffice, isOffice } from "./OnlyOffice";
@@ -48,6 +50,8 @@ export function FileView({ node, onChanged }: { node: NodeDetail; onChanged: (n:
       <header className="page-head">
         <h1>{node.title}</h1>
         <div className="actions">
+          <CopyLink id={node.id} />
+          <PropsButton node={node} onSaved={onChanged} />
           {isOffice(name) && (
             <ModeSwitch mode={mode} canEdit={!!node.permissions.write} onChange={(m) => {
               setMode(m);

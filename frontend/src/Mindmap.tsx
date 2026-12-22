@@ -5,6 +5,8 @@ import { LinkPicker } from "./LinkPicker";
 import { SourceDialog } from "./MapSources";
 import { tr } from "./i18n";
 import { useDirty } from "./Tabs";
+import { PropsButton } from "./NodeProps";
+import { CopyLink } from "./CopyLink";
 
 // Maps ("Karten") are mind maps: boxes with title, colour, icon and an optional link, branches left and right, plus "see also" arrows.
 // Content format and limits: backend/core/maps.py.
@@ -428,6 +430,8 @@ export function MindmapView({ node, onSaved, canExport = true }: { node: NodeDet
       <header className="page-head">
         <h1>{node.title}</h1>
         <div className="page-actions">
+          {!editing && <CopyLink id={node.id} />}
+          {!editing && <PropsButton node={node} onSaved={onSaved} />}
           {!editing && canWrite && <button className="primary" onClick={() => setEditing(true)}>{tr("Bearbeiten")}</button>}
           {editing && <><button onClick={discard} disabled={saving}>{tr("Verwerfen")}</button><button className="primary" onClick={save} disabled={saving || !dirty}>{saving ? tr("Speichere …") : tr("Speichern")}</button></>}
           <span className="mm-search">

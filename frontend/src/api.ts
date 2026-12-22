@@ -63,8 +63,7 @@ export interface Me {
   can_download?: boolean;
   collabora?: boolean;
   nav?: { private?: string | null; teams: { id: number; name: string; area: string; write: boolean }[]; other: boolean; public_areas: string[] };
-  todoist?: boolean; // the administration allows the Todoist integration
-  features?: string[]; // functions of the user's teams: wiki, faq, tasks, export
+  features?: string[]; // functions of the user's teams: wiki, faq, export
   teams?: { id: number; name: string; leader: boolean; can_write: boolean }[];
   theme?: Theme;
   language?: string;

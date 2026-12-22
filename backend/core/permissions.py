@@ -155,7 +155,7 @@ def _can_base(user, action, node=None):
     if node is not None and not us:
         from .features import enabled, feature_of
         if feature_of(node) not in enabled(user):
-            return False  # the user's teams have this function (Wiki, FAQ, Netzwerk) switched off
+            return False  # the user's teams have this function (Wiki, FAQ, Export) switched off
     if action == READ and node is not None and is_public(node):
         return True
     actions = granted(user, node) | us

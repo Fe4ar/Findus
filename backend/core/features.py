@@ -1,16 +1,14 @@
-"""Functions per team: an admin switches Wiki, FAQ, Aufgaben and Export on or off for each team.
+"""Functions per team: an admin switches Wiki, FAQ and Export on or off for each team.
 
 A user has a function when at least one of their teams has it on. Admins always have all of them. Users without a team
 only get the FAQ ("Alle Anwender", plus download of what they may read there), unless an admin gave their groups rights
-outside every team (the old global or per-folder rights): those keep all functions until they join a team. Teams store only what is OFF. Aufgaben
-(OPT_IN) is off for every new team until an admin releases them; only an admin switches functions, leaders do not.
-Without release the function is invisible and every route answers 403 (also for the legacy rights above). The checks sit in permissions.can() and
-can_download(), so every view obeys them, not only the navigation.
+outside every team (the old global or per-folder rights): those keep all functions until they join a team. Teams store only what is OFF; only an admin switches functions, leaders do not.
+The checks sit in permissions.can() and can_download(), so every view obeys them, not only the navigation.
 """
 from .models import OPT_IN_FEATURES
 from .permissions import _chain, _grants, is_admin
 
-FEATURES = {"wiki": "Wiki", "faq": "FAQ", "tasks": "Aufgaben", "export": "Export"}
+FEATURES = {"wiki": "Wiki", "faq": "FAQ", "export": "Export"}
 
 
 def enabled(user):

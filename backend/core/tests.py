@@ -1,3 +1,5 @@
+import uuid
+
 import pytest
 from django.contrib.auth.models import Group, User
 from rest_framework.test import APIClient
@@ -19,7 +21,7 @@ def legacy_groups(db):
 def user(db):
     u = User.objects.create_user("tester", password="x-test-pass-1")
     u.groups.add(Group.objects.get(name="IT-Team"))  # existing accounts were migrated into IT-Team
-    # Aufgaben and Netzwerk need a team an admin released them for; this team has everything on.
+    # Teamless users only get the FAQ; this team has every function on.
     from .models import Team, TeamMember
     TeamMember.objects.create(team=Team.objects.create(name="Fixture", disabled_features=[]), user=u)
     return u
@@ -511,16 +513,12 @@ def test_theme_setting_per_user(client, db):
 
 # --- v0.6: teams, rights per folder, download right, trash, audit ----------------------------------------------
 
-def _team(admin, name, leader, members=(), released=True):
-    """Creates a team; by default an admin also releases Aufgaben (new teams start without it)."""
+def _team(admin, name, leader, members=()):
+    """Creates a team (all functions on)."""
     rows = [{"user": leader.id, "is_leader": True}] + [{"user": u.id, "can_write": w} for u, w in members]
     r = admin.post("/api/teams", {"name": name, "members": rows}, format="json")
     assert r.status_code == 201, r.content
     team = r.json()
-    if released:
-        r = admin.patch(f"/api/teams/{team['id']}", {"features": {"tasks": True}}, format="json")
-        assert r.status_code == 200, r.content
-        team = r.json()
     return team
 
 
@@ -827,6 +825,15 @@ def test_import_creates_folders_and_files(admin, db):
     assert Node.objects.filter(kind="folder", title="Netz").count() == 1
 
 
+def test_import_single_files_without_a_folder_land_in_the_target_and_repeat_as_versions(admin, db):
+    area = create(admin, "area", "Doku")
+    sub = create(admin, "folder", "Ziel", area)
+    r = _file_up(admin, sub, "einzeln.pdf", b"1")
+    assert r.status_code == 201 and Node.objects.get(pk=r.json()["id"]).parent_id == uuid.UUID(sub)
+    r2 = _file_up(admin, sub, "einzeln.pdf", b"2")
+    assert r2.status_code == 200 and r2.json()["id"] == r.json()["id"] and Node.objects.get(pk=r.json()["id"]).file_versions.count() == 2
+
+
 @pytest.mark.parametrize("bad", ["../evil.txt", "a/../../b.txt", "/etc/passwd", "a/..", "", "a\\..\\..\\x"])
 def test_import_refuses_path_tricks(admin, db, bad):
     area = create(admin, "area", "Doku")
@@ -910,9 +917,9 @@ def test_wopi_without_export_right_and_after_revoke(admin, db):
     lea, lc = _member("lea")  # no rights on this area
     assert c.get(f"/wopi/files/{node.id}?access_token={make_token(lea, node, 'view')}").status_code == 401
     assert admin.get(f"/api/files/{node.id}/collabora").status_code == 404  # not configured in tests
-# --- v0.7: functions per team, tasks ----------------------------------------------------------------------------
+# --- v0.7: functions per team ----------------------------------------------------------------------------
 
-ALL = ["export", "faq", "tasks", "wiki"]
+ALL = ["export", "faq", "wiki"]
 
 
 def _features(admin, team, **flags):
@@ -925,51 +932,33 @@ def _feats(c):
     return c.get("/api/auth/me").json()["features"]
 
 
-def test_new_team_has_tasks_off_until_an_admin_releases_it(admin, db):
+def test_new_team_has_all_functions_on_and_unknown_ones_are_refused(admin, db):
     lead, lc = _member("lea")
     mem, mc = _member("max")
-    team = _team(admin, "Netz", lead, [(mem, False)], released=False)
-    assert team["features"] == {**dict.fromkeys(ALL, True), "tasks": False}
-    assert _feats(lc) == ["export", "faq", "wiki"] and _feats(mc) == ["export", "faq", "wiki"]
+    team = _team(admin, "Netz", lead, [(mem, False)])
+    assert team["features"] == dict.fromkeys(ALL, True)
+    assert _feats(lc) == ALL and _feats(mc) == ALL
     assert admin.patch(f"/api/teams/{team['id']}", {"features": {"nope": True}}, format="json").status_code == 400
-    assert _features(admin, team, tasks=True)["features"]["tasks"] is True
-    assert _feats(mc) == ["export", "faq", "tasks", "wiki"]
+    assert admin.patch(f"/api/teams/{team['id']}", {"features": {"tasks": True}}, format="json").status_code == 400  # removed in 1.0.0
+    assert _features(admin, team, export=False)["features"]["export"] is False
+    assert _feats(mc) == ["faq", "wiki"]
 
 
 def test_only_admins_switch_functions_not_leaders_or_members(admin, db):
     lead, lc = _member("lea")
     mem, mc = _member("max")
-    team = _team(admin, "Netz", lead, [(mem, False)], released=False)
+    team = _team(admin, "Netz", lead, [(mem, False)])
     url = f"/api/teams/{team['id']}"
     for c in (lc, mc):
-        for flags in ({"tasks": True}, {"export": False}, {"wiki": False}):
+        for flags in ({"export": False}, {"wiki": False}, {"faq": False}):
             assert c.patch(url, {"features": flags}, format="json").status_code in (403, 404)
-    assert _feats(mc) == ["export", "faq", "wiki"]
-    _features(admin, team, tasks=True)
     assert _feats(mc) == ALL
-    assert lc.patch(url, {"features": {"tasks": False}}, format="json").status_code == 403
-    assert "tasks" in _feats(mc)
-    _features(admin, team, tasks=False)
-    assert "tasks" not in _feats(mc)
-
-
-def test_without_release_tasks_are_closed_in_the_api(admin, db):
-    """The check sits in the backend: every task route answers 403, admins excepted."""
-    lead, lc = _member("lea")
-    team = _team(admin, "Netz", lead, released=False)
-    sec = admin.post("/api/tasks/sections", {"title": "x"}, format="json").json()["id"]
-    task = admin.post("/api/tasks", {"title": "t"}, format="json").json()["id"]
-    calls = [("get", "/api/tasks"), ("post", "/api/tasks"), ("get", "/api/tasks/people"), ("get", "/api/tasks/sections"),
-             ("post", "/api/tasks/sections"), ("patch", f"/api/tasks/sections/{sec}"), ("delete", f"/api/tasks/sections/{sec}"),
-             ("post", f"/api/tasks/sections/{sec}/move"), ("post", f"/api/tasks/{task}/move"), ("get", f"/api/tasks/{task}/history"),
-             ("patch", f"/api/tasks/{task}"), ("delete", f"/api/tasks/{task}"), ("get", "/api/integrations/todoist"),
-             ]
-    for method, url in calls:
-        r = getattr(lc, method)(url, {"title": "x"}, format="json")
-        assert r.status_code in (403, 404), (method, url, r.status_code)
-    assert admin.get("/api/tasks").status_code == 200
-    _features(admin, team, tasks=True)
-    assert lc.get("/api/tasks").status_code == 200
+    _features(admin, team, export=False)
+    assert "export" not in _feats(mc)
+    assert lc.patch(url, {"features": {"export": True}}, format="json").status_code == 403
+    assert "export" not in _feats(mc)
+    _features(admin, team, export=True)
+    assert _feats(mc) == ALL
 
 
 def test_user_has_union_of_team_features_admin_and_teamless_have_all(admin, db):
@@ -978,8 +967,8 @@ def test_user_has_union_of_team_features_admin_and_teamless_have_all(admin, db):
     _, nc = _member("nina")
     t1 = _team(admin, "Eins", a)
     t2 = _team(admin, "Zwei", a, [(b, False)])
-    _features(admin, t1, tasks=False, export=False)
-    _features(admin, t2, tasks=False, wiki=False)
+    _features(admin, t1, export=False)
+    _features(admin, t2, wiki=False)
     assert _feats(ac) == ["export", "faq", "wiki"]  # Eins offers wiki, Zwei offers export
     assert _feats(bc) == ["export", "faq"]
     assert _feats(nc) == ["export", "faq"] and _feats(admin) == ALL  # no team, no rights: only the FAQ
@@ -1003,92 +992,6 @@ def test_disabled_functions_close_the_matching_parts(admin, db):
 def team_group(team, attr):
     from .models import Team
     return getattr(Team.objects.get(pk=team["id"]), f"{attr}_id")
-
-
-def test_tasks_own_colleagues_private_and_rights(admin, db):
-    a, ac = _member("ann")
-    b, bc = _member("bob")
-    s, sc = _member("sam")  # in no shared team
-    _team(admin, "Eins", a, [(b, False)])
-    _team(admin, "Zwei", s, [])
-    r = ac.post("/api/tasks", {"title": "Backup prüfen", "due": "2020-01-01"}, format="json")
-    assert r.status_code == 201 and r.json()["mine"] and r.json()["overdue"] and r.json()["editable"]
-    mine = r.json()["id"]
-    private = ac.post("/api/tasks", {"title": "Geheim", "private": True}, format="json").json()["id"]
-    for_bob = ac.post("/api/tasks", {"title": "Drucker", "user": b.id}, format="json").json()
-    assert for_bob["owner"]["id"] == b.id and for_bob["created_by"] == "ann"
-    assert ac.post("/api/tasks", {"title": "x", "user": s.id}, format="json").status_code == 400  # not a colleague
-    assert [p["name"] for p in ac.get("/api/tasks/people").json()] == ["bob"] and sc.get("/api/tasks/people").json() == []
-    assert ac.post("/api/tasks", {"title": " "}, format="json").status_code == 400
-    assert ac.post("/api/tasks", {"title": "x", "due": "morgen"}, format="json").status_code == 400
-    ids = lambda c, q="": [t["title"] for t in c.get("/api/tasks" + q).json()]
-    assert ids(bc) == ["Drucker"]  # own only by default
-    assert ids(bc, "?colleagues=1") == ["Backup prüfen", "Drucker"] and "Geheim" not in ids(bc, "?colleagues=1")
-    assert ids(sc, "?colleagues=1") == []
-    assert ids(ac, "?colleagues=1") == ["Backup prüfen", "Drucker", "Geheim"]  # soonest due first, then newest
-    # Only owner, creator and admins change a task; others cannot even see private ones.
-    assert bc.patch(f"/api/tasks/{mine}", {"done": True}, format="json").status_code == 403
-    assert bc.patch(f"/api/tasks/{private}", {"done": True}, format="json").status_code == 404
-    assert sc.patch(f"/api/tasks/{mine}", {"done": True}, format="json").status_code == 404
-    assert bc.patch(f"/api/tasks/{for_bob['id']}", {"done": True}, format="json").json()["done"] is True  # owner
-    assert ac.patch(f"/api/tasks/{for_bob['id']}", {"title": "Drucker tauschen"}, format="json").status_code == 200  # creator
-    assert ids(bc) == ["Drucker tauschen"]  # done tasks stay for 14 days
-    assert admin.patch(f"/api/tasks/{mine}", {"done": False, "notes": "n"}, format="json").status_code == 200
-    assert bc.delete(f"/api/tasks/{mine}").status_code == 403
-    assert ac.delete(f"/api/tasks/{mine}").status_code == 204
-    assert APIClient().get("/api/tasks").status_code == 403
-
-
-def test_task_sections_move_and_order(admin, db):
-    from .models import Task, TaskSection
-    a, ac = _member("ann")
-    b, bc = _member("bob")
-    _team(admin, "Eins", a, [(b, False)])
-    new = lambda c, title, **kw: c.post("/api/tasks", {"title": title, **kw}, format="json").json()["id"]
-    t1, t2, t3 = new(ac, "Eins"), new(ac, "Zwei"), new(ac, "Drei")
-    s1 = ac.post("/api/tasks/sections", {"title": "Woche"}, format="json").json()["id"]
-    s2 = ac.post("/api/tasks/sections", {"title": "Später"}, format="json").json()["id"]
-    assert ac.post("/api/tasks/sections", {"title": " "}, format="json").status_code == 400
-    assert [s["title"] for s in ac.get("/api/tasks/sections").json()] == ["Woche", "Später"] and bc.get("/api/tasks/sections").json() == []
-    # Sections are private to their user: others get 404 for rename, delete, move and as a target.
-    assert bc.patch(f"/api/tasks/sections/{s1}", {"title": "x"}, format="json").status_code == 404
-    assert bc.delete(f"/api/tasks/sections/{s1}").status_code == 404
-    bt = new(bc, "Bobs")
-    assert bc.post(f"/api/tasks/{bt}/move", {"section": s1}, format="json").status_code == 400
-    assert ac.post(f"/api/tasks/{bt}/move", {"section": s1}, format="json").status_code == 404  # not Ann's task
-    # Move between sections and inside one; the order is stored.
-    order = lambda sec: [t["title"] for t in ac.get("/api/tasks").json() if t["section"] == sec]
-    assert ac.post(f"/api/tasks/{t3}/move", {"section": s1, "before": None}, format="json").status_code == 200
-    assert ac.post(f"/api/tasks/{t1}/move", {"section": s1, "before": t3}, format="json").status_code == 200
-    assert ac.post(f"/api/tasks/{t2}/move", {"section": s1, "before": t3}, format="json").status_code == 200
-    assert order(s1) == ["Eins", "Zwei", "Drei"] and order(None) == []
-    assert ac.post(f"/api/tasks/{t3}/move", {"section": s1, "before": t1}, format="json").status_code == 200
-    assert order(s1) == ["Drei", "Eins", "Zwei"]
-    assert ac.post(f"/api/tasks/{t1}/move", {"section": s1, "before": 999999}, format="json").status_code == 400
-    # A move is no edit: Todoist's "later change wins" compares updated_at.
-    before = Task.objects.get(pk=t1).updated_at
-    ac.post(f"/api/tasks/{t1}/move", {"section": s2}, format="json")
-    assert Task.objects.get(pk=t1).updated_at == before and order(s2) == ["Eins"]
-    # Sections reorder; deleting one keeps its tasks.
-    assert [s["title"] for s in ac.post(f"/api/tasks/sections/{s2}/move", {"before": s1}, format="json").json()] == ["Später", "Woche"]
-    assert ac.patch(f"/api/tasks/sections/{s2}", {"title": "Irgendwann"}, format="json").json()["title"] == "Irgendwann"
-    assert ac.delete(f"/api/tasks/sections/{s1}").status_code == 204
-    assert order(None) == ["Drei", "Zwei"] or sorted(order(None)) == ["Drei", "Zwei"]
-    assert TaskSection.objects.filter(user=a).count() == 1
-    assert APIClient().get("/api/tasks/sections").status_code == 403
-
-
-def test_tasks_off_for_team_and_old_done_tasks_hidden(admin, db):
-    from datetime import timedelta
-    from django.utils import timezone
-    from .models import Task
-    a, ac = _member("ann")
-    team = _team(admin, "Eins", a)
-    old = ac.post("/api/tasks", {"title": "Alt"}, format="json").json()["id"]
-    Task.objects.filter(pk=old).update(done_at=timezone.now() - timedelta(days=30))
-    assert ac.get("/api/tasks").json() == [] and len(ac.get("/api/tasks?done=1").json()) == 1
-    _features(admin, team, tasks=False)
-    assert ac.get("/api/tasks").status_code == 403 and ac.post("/api/tasks", {"title": "x"}, format="json").status_code == 403
 
 
 # --- v0.7: navigation per team, public help portal --------------------------------------------------------------
@@ -1192,7 +1095,6 @@ def test_user_without_team_or_rights_only_has_the_faq(admin, db):
     assert pc.get("/api/auth/me").json()["features"] == ["export", "faq"]
     assert pc.get(f"/api/nodes/{fpage}").status_code == 200 and pc.get("/api/faq").status_code == 200  # the FAQ stays readable
     assert pc.get(f"/api/nodes/{page}").status_code == 404 and pc.get(f"/api/nodes/{mapf}").status_code == 404
-    assert pc.get("/api/tasks").status_code == 403 and pc.post("/api/tasks", {"title": "x"}, format="json").status_code == 403
     assert pc.post("/api/nodes", {"kind": "area", "title": "x"}, format="json").status_code in (403, 404)
     assert pc.get("/api/search", {"q": "Intern"}).json() == []
     assert admin.get(f"/api/nodes/{page}").status_code == 200  # admins keep everything
@@ -1200,7 +1102,7 @@ def test_user_without_team_or_rights_only_has_the_faq(admin, db):
 
 def test_user_with_old_global_rights_keeps_all_functions(db):
     c = _member("ina", "IT-Team")[1]  # no team, but rights from the legacy global group
-    assert c.get("/api/auth/me").json()["features"] == ["export", "faq", "wiki"]  # Aufgaben needs a team's release
+    assert c.get("/api/auth/me").json()["features"] == ["export", "faq", "wiki"]
     assert c.post("/api/nodes", {"kind": "area", "title": "Alt"}, format="json").status_code == 201
 
 
@@ -1229,11 +1131,8 @@ def test_functions_are_enforced_by_the_api_not_only_by_the_navigation(admin, db)
     assert lc.put(f"/api/pages/{wiki}/content", {"html": "x", "base_version": 1}, format="json").status_code == 404
     assert lc.get("/api/auth/me").json()["can_create_area"] is False
     _features(admin, team, wiki=True)
-    # Tasks off: 403 everywhere in the tasks API.
-    _features(admin, team, tasks=False)
-    assert lc.get("/api/tasks").status_code == 403 and lc.get("/api/tasks/people").status_code == 403
     # Admins keep everything whatever their teams say.
-    assert admin.get(f"/api/nodes/{wiki}").status_code == 200 and admin.get("/api/tasks").status_code == 200
+    assert admin.get(f"/api/nodes/{wiki}").status_code == 200
 
 
 def test_ticket_link_is_an_admin_setting_validated_and_the_only_one_in_the_public_api(admin, db):
@@ -1295,321 +1194,6 @@ def test_public_titles_only_visible_pages_in_order(admin, db):
     admin.delete(f"/api/nodes/{a}")
     assert [x["title"] for x in anon.get(f"/api/public/titles?ids={a},{b_}").json()] == ["B"]
     assert anon.get("/api/public/titles").json() == []
-# --- v0.7: Todoist integration (mocked API, no real calls) ------------------------------------------------------
-
-class FakeTodoist:
-    """In-memory Todoist: projects, tasks with revision numbers for incremental sync, switchable failures, a call log."""
-    TOKEN = "tok-good-0123456789"
-
-    def __init__(self):
-        self.projects_ = [{"id": "p-inbox", "name": "Inbox"}, {"id": "p-other", "name": "Privat"}]
-        self.items, self.rev, self.calls, self.fail, self.n = {}, 0, [], None, 0
-
-    def client(self, token):
-        outer = self
-
-        class C:
-            def __init__(self, tok):
-                self.tok = tok
-
-            def _enter(self, name, *a):
-                outer.calls.append((name, *a))
-                if outer.fail:
-                    from . import todoist
-                    raise todoist.TodoistError(outer.fail)
-                if self.tok != outer.TOKEN:
-                    from . import todoist
-                    raise todoist.TodoistError("auth")
-
-            def projects(self):
-                self._enter("projects")
-                return [dict(p) for p in outer.projects_]
-
-            def add_project(self, name):
-                self._enter("add_project", name)
-                p = {"id": f"p-{len(outer.projects_)}", "name": name}
-                outer.projects_.append(p)
-                return dict(p)
-
-            def sync(self, token):
-                self._enter("sync", token)
-                since = int(token) if token and token != "*" else 0
-                items = [dict(i) for i in outer.items.values() if i["_rev"] > since]
-                return {"sync_token": str(outer.rev), "full_sync": since == 0, "items": [x for x in items if not (since == 0 and x.get("checked"))]}
-
-            def add_task(self, project_id, content, description, due):
-                self._enter("add_task", content)
-                outer.n += 1
-                tid = f"t{outer.n}"
-                outer.put(tid, project_id=project_id, content=content, description=description, due={"date": due} if due else None)
-                return tid
-
-            def update_task(self, task_id, **f):
-                self._enter("update_task", task_id)
-                i = outer.items[task_id]
-                if "content" in f:
-                    i["content"] = f["content"]
-                if "description" in f:
-                    i["description"] = f["description"]
-                if "due" in f:
-                    i["due"] = {"date": f["due"]} if f["due"] else None
-                outer.touch(i)
-
-            def close(self, task_id):
-                self._enter("close", task_id)
-                outer.items[task_id]["checked"] = True
-                outer.touch(outer.items[task_id])
-
-            def reopen(self, task_id):
-                self._enter("reopen", task_id)
-                outer.items[task_id]["checked"] = False
-                outer.touch(outer.items[task_id])
-
-        return C(token)
-
-    def touch(self, item):
-        from django.utils import timezone
-        self.rev += 1
-        item["_rev"] = self.rev
-        item["updated_at"] = timezone.now().isoformat()
-
-    def put(self, tid, **fields):
-        item = {"id": tid, "checked": False, "is_deleted": False, "due": None, "description": "", **fields}
-        self.items[tid] = item
-        self.touch(item)
-        return item
-
-    def edit(self, tid, **fields):
-        """A change made in Todoist itself (not by Findus)."""
-        self.items[tid].update(fields)
-        self.touch(self.items[tid])
-
-    def project_items(self, name="Findus"):
-        pid = next(p["id"] for p in self.projects_ if p["name"] == name)
-        return [i for i in self.items.values() if i["project_id"] == pid and not i["is_deleted"]]
-
-
-@pytest.fixture
-def todo(monkeypatch, settings):
-    from . import todoist
-    fake = FakeTodoist()
-    monkeypatch.setattr(todoist, "Client", lambda token: fake.client(token))
-    settings.FINDUS_URL = "https://findus.example.org"
-    return fake
-
-
-def _connect(c, token=FakeTodoist.TOKEN, **extra):
-    return c.post("/api/integrations/todoist", {"token": token, **extra}, format="json")
-
-
-def _team_user(admin, name="tina"):
-    u, c = _member(name)
-    t = _team(admin, f"Team {name}", u)
-    return u, c, t
-
-
-def test_todoist_connect_encrypts_token_and_never_returns_it(admin, todo, db):
-    from . import todoist
-    from .models import TodoistLink
-    u, c, _ = _team_user(admin)
-    assert c.get("/api/integrations/todoist").json() == {"allowed": True, "connected": False}
-    r = _connect(c, "tok-wrong-0123456789")
-    assert r.status_code == 400 and "ungültig" in r.json()["detail"] and not TodoistLink.objects.exists()
-    r = _connect(c)
-    assert r.status_code == 201 and r.json()["connected"] and r.json()["project"]["name"] == "Findus"
-    blob = TodoistLink.objects.get().token_enc
-    assert todo.TOKEN not in blob and todoist.decrypt(blob) == todo.TOKEN
-    for resp in (r, c.get("/api/integrations/todoist"), c.get("/api/auth/me")):
-        assert todo.TOKEN not in resp.content.decode() and "token" not in {k.lower() for k in resp.json()}
-    assert [p["name"] for p in todo.projects_].count("Findus") == 1
-    assert _connect(c).status_code == 201 and [p["name"] for p in todo.projects_].count("Findus") == 1  # reconnecting reuses the project
-    # A key change makes the stored token unreadable: a clear message instead of a crash.
-    from cryptography.fernet import Fernet
-    from django.test import override_settings
-    with override_settings(INTEGRATION_KEY=Fernet.generate_key().decode()):
-        assert c.post("/api/integrations/todoist/sync").json()["last_error"].startswith("Der gespeicherte Token ist nicht mehr lesbar")
-    assert c.delete("/api/integrations/todoist").json() == {"allowed": True, "connected": False} and not TodoistLink.objects.exists()
-
-
-def test_todoist_initial_push_own_and_assigned_not_private_not_others(admin, todo, db):
-    u, c, _ = _team_user(admin)
-    other, oc = _member("otto")
-    _team(admin, "Team otto", other)
-    own = c.post("/api/tasks", {"title": "Backup prüfen", "due": "2030-05-01", "notes": "Restore testen"}, format="json").json()
-    c.post("/api/tasks", {"title": "Geheim", "private": True}, format="json")
-    done = c.post("/api/tasks", {"title": "Erledigt"}, format="json").json()
-    c.patch(f"/api/tasks/{done['id']}", {"done": True}, format="json")
-    oc.post("/api/tasks", {"title": "Von Otto"}, format="json")
-    # a colleague gives tina a task: assigned tasks are hers
-    mate, mc = _member("mia")
-    from .models import TeamMember, Team
-    TeamMember.objects.create(team=Team.objects.get(name="Team tina"), user=mate)
-    mc.post("/api/tasks", {"title": "Zugewiesen", "user": u.id}, format="json")
-    _connect(c)
-    titles = sorted(i["content"] for i in todo.project_items())
-    assert titles == ["Backup prüfen", "Zugewiesen"]
-    item = next(i for i in todo.project_items() if i["content"] == "Backup prüfen")
-    assert item["due"] == {"date": "2030-05-01"} and item["description"] == f"Restore testen\n\n🔗 Findus: https://findus.example.org/aufgaben?t={own['id']}"
-    assert c.get("/api/tasks").json()[0]["todoist"] is True
-    assert c.get(f"/api/tasks/{own['id']}/history").json()[0]["text"] == "Mit Todoist verbunden."
-    # private tasks only when the user ticks it
-    assert c.patch("/api/integrations/todoist", {"include_private": True}, format="json").json()["include_private"] is True
-    c.post("/api/integrations/todoist/sync")
-    assert "Geheim" in [i["content"] for i in todo.project_items()]
-    # a second run changes nothing
-    before = len(todo.calls)
-    c.post("/api/integrations/todoist/sync")
-    assert not [x for x in todo.calls[before:] if x[0] in ("add_task", "update_task", "close", "reopen")]
-
-
-def test_todoist_changes_travel_both_ways(admin, todo, db):
-    from .models import Task
-    u, c, _ = _team_user(admin)
-    t = c.post("/api/tasks", {"title": "Drucker", "due": "2030-01-01"}, format="json").json()
-    _connect(c)
-    tid = todo.project_items()[0]["id"]
-    sync = lambda: c.post("/api/integrations/todoist/sync")
-    # Findus -> Todoist: title, date, done, reopen, clearing the date
-    c.patch(f"/api/tasks/{t['id']}", {"title": "Drucker tauschen", "due": "2030-02-02"}, format="json"); sync()
-    assert todo.items[tid]["content"] == "Drucker tauschen" and todo.items[tid]["due"] == {"date": "2030-02-02"}
-    c.patch(f"/api/tasks/{t['id']}", {"done": True}, format="json"); sync()
-    assert todo.items[tid]["checked"] is True
-    c.patch(f"/api/tasks/{t['id']}", {"done": False, "due": None}, format="json"); sync()
-    assert todo.items[tid]["checked"] is False and todo.items[tid]["due"] is None
-    # Todoist -> Findus
-    todo.edit(tid, content="Drucker neu", due={"date": "2031-03-03T10:00:00"}); sync()
-    row = Task.objects.get(pk=t["id"])
-    assert row.title == "Drucker neu" and str(row.due) == "2031-03-03"
-    todo.edit(tid, checked=True); sync()
-    assert Task.objects.get(pk=t["id"]).done_at is not None
-    todo.edit(tid, checked=False); sync()
-    assert Task.objects.get(pk=t["id"]).done_at is None
-    assert any("Aus Todoist übernommen" in e["text"] for e in c.get(f"/api/tasks/{t['id']}/history").json())
-    # a task created in the Todoist project becomes a Findus task; with the switch off it does not
-    new = todo.put("tnew", project_id=next(p["id"] for p in todo.projects_ if p["name"] == "Findus"), content="Aus Todoist", description="Text\n\n🔗 Findus: https://x/y")
-    sync()
-    imported = Task.objects.get(title="Aus Todoist")
-    assert imported.user_id == u.id and imported.notes == "Text"
-    c.patch("/api/integrations/todoist", {"import_new": False}, format="json")
-    todo.put("tnew2", project_id=new["project_id"], content="Nicht übernehmen"); sync()
-    assert not Task.objects.filter(title="Nicht übernehmen").exists()
-
-
-def test_todoist_conflict_last_change_wins_and_is_noted(admin, todo, db):
-    from django.utils import timezone
-    from .models import Task
-    u, c, _ = _team_user(admin)
-    t = c.post("/api/tasks", {"title": "Start"}, format="json").json()
-    _connect(c)
-    tid = todo.project_items()[0]["id"]
-    # Todoist changes later than Findus: Todoist wins
-    c.patch(f"/api/tasks/{t['id']}", {"title": "Findus zuerst"}, format="json")
-    todo.edit(tid, content="Todoist später")
-    c.post("/api/integrations/todoist/sync")
-    assert Task.objects.get(pk=t["id"]).title == "Todoist später" and todo.items[tid]["content"] == "Todoist später"
-    hist = [e["text"] for e in c.get(f"/api/tasks/{t['id']}/history").json()]
-    assert any("Konflikt bei „Titel“" in h and "Todoist" in h for h in hist)
-    # Findus changes later than Todoist: Findus wins
-    todo.edit(tid, content="Todoist zuerst")
-    Task.objects.filter(pk=t["id"]).update(title="Findus später", updated_at=timezone.now() + timezone.timedelta(minutes=5))
-    c.post("/api/integrations/todoist/sync")
-    assert todo.items[tid]["content"] == "Findus später" and Task.objects.get(pk=t["id"]).title == "Findus später"
-    assert any("Konflikt" in e["text"] and "Findus" in e["text"] for e in c.get(f"/api/tasks/{t['id']}/history").json())
-    # different fields never conflict: both changes arrive
-    c.patch(f"/api/tasks/{t['id']}", {"due": "2032-02-02"}, format="json")
-    todo.edit(tid, description="Neue Notiz")
-    c.post("/api/integrations/todoist/sync")
-    assert todo.items[tid]["due"] == {"date": "2032-02-02"} and Task.objects.get(pk=t["id"]).notes == "Neue Notiz"
-
-
-def test_todoist_deletions_and_foreign_tasks_are_left_alone(admin, todo, db):
-    from .models import Task
-    u, c, _ = _team_user(admin)
-    keep = c.post("/api/tasks", {"title": "Bleibt"}, format="json").json()
-    gone = c.post("/api/tasks", {"title": "Lokal weg"}, format="json").json()
-    foreign = todo.put("tf", project_id="p-other", content="Anderes Projekt")
-    inbox = todo.put("ti", project_id="p-inbox", content="Eingang")
-    _connect(c)
-    calls_before = list(todo.calls)
-    assert not Task.objects.filter(title__in=["Anderes Projekt", "Eingang"]).exists()  # nothing outside the project comes in
-    mine = {i["content"]: i["id"] for i in todo.project_items()}
-    # deleted in Todoist: the Findus task stays, unlinked, with a note
-    todo.edit(mine["Bleibt"], is_deleted=True)
-    c.post("/api/integrations/todoist/sync")
-    assert Task.objects.filter(pk=keep["id"]).exists() and c.get("/api/tasks").json()[-1]["todoist"] in (True, False)
-    assert any("In Todoist gelöscht" in e["text"] for e in c.get(f"/api/tasks/{keep['id']}/history").json())
-    # deleted in Findus: stays in Todoist and is not imported again
-    c.delete(f"/api/tasks/{gone['id']}")
-    c.post("/api/integrations/todoist/sync"); c.post("/api/integrations/todoist/sync")
-    assert todo.items[mine["Lokal weg"]]["is_deleted"] is False and not Task.objects.filter(title="Lokal weg").exists()
-    # tasks of other projects were never written
-    writes = [x for x in todo.calls if x[0] in ("add_task", "update_task", "close", "reopen") and x[1] in ("tf", "ti")]
-    assert not writes and todo.items["tf"]["content"] == "Anderes Projekt" and not todo.items["ti"]["checked"]
-
-
-def test_todoist_errors_are_shown_and_nothing_is_lost(admin, todo, db):
-    from .models import Task, TodoistItem
-    u, c, _ = _team_user(admin)
-    t = c.post("/api/tasks", {"title": "Eins"}, format="json").json()
-    _connect(c)
-    n_items = TodoistItem.objects.count()
-    todo.fail = "network"
-    c.patch(f"/api/tasks/{t['id']}", {"title": "Eins geändert"}, format="json")
-    r = c.post("/api/integrations/todoist/sync").json()
-    assert "nicht erreichbar" in r["last_error"] and r["last_error_at"]
-    assert Task.objects.get(pk=t["id"]).title == "Eins geändert" and TodoistItem.objects.count() == n_items
-    todo.fail = "auth"
-    assert "ungültig" in c.post("/api/integrations/todoist/sync").json()["last_error"]
-    todo.fail = None
-    r = c.post("/api/integrations/todoist/sync").json()
-    assert r["last_error"] == "" and todo.project_items()[0]["content"] == "Eins geändert"  # the next run delivers it
-    # a run that is still going on is not started twice
-    from .models import TodoistLink
-    from django.utils import timezone
-    TodoistLink.objects.update(syncing=True, sync_started_at=timezone.now())
-    from . import todoist
-    assert todoist.sync_link(TodoistLink.objects.get()) == "busy"
-
-
-def test_todoist_rights_team_function_global_switch_and_command(admin, todo, db):
-    from django.core.management import call_command
-    from io import StringIO
-    u, c, team = _team_user(admin)
-    plain, pc = _plain("paula")
-    assert pc.get("/api/integrations/todoist").status_code == 403  # no team: no tasks function
-    _connect(c)
-    _features(admin, team, tasks=False)  # the team function governs it
-    assert c.get("/api/integrations/todoist").status_code == 403 and _connect(c).status_code == 403
-    out = StringIO(); call_command("todoist_sync", stdout=out)
-    assert "übersprungen" in out.getvalue()
-    _features(admin, team, tasks=True)
-    out = StringIO(); call_command("todoist_sync", stdout=out)
-    assert "tina: ok" in out.getvalue()
-    # only admins flip the global switch; off means off for everybody
-    assert c.put("/api/admin/integrations", {"todoist_allowed": False}, format="json").status_code == 403
-    assert admin.put("/api/admin/integrations", {"todoist_allowed": False}, format="json").status_code == 200
-    assert c.get("/api/integrations/todoist").status_code == 403 and c.get("/api/auth/me").json()["todoist"] is False
-    out = StringIO(); call_command("todoist_sync", stdout=out)
-    assert "ausgeschaltet" in out.getvalue()
-    assert admin.get("/api/admin/integrations").json() == {"todoist_allowed": False, "todoist_links": 1}
-    admin.put("/api/admin/integrations", {"todoist_allowed": True}, format="json")
-    assert c.get("/api/integrations/todoist").json()["connected"] is True
-    assert APIClient().get("/api/integrations/todoist").status_code == 403
-
-
-def test_todoist_choosing_another_project_starts_over_without_touching_tasks(admin, todo, db):
-    from .models import Task, TodoistItem
-    u, c, _ = _team_user(admin)
-    c.post("/api/tasks", {"title": "Eins"}, format="json")
-    _connect(c)
-    assert [p["name"] for p in c.get("/api/integrations/todoist/projects").json()] == ["Inbox", "Privat", "Findus"]
-    r = c.patch("/api/integrations/todoist", {"project_id": "p-other"}, format="json").json()
-    assert r["project"] == {"id": "p-other", "name": "Privat"} and not TodoistItem.objects.exists()
-    assert c.patch("/api/integrations/todoist", {"project_id": "nope"}, format="json").status_code == 400
-    c.post("/api/integrations/todoist/sync")
-    assert [i["content"] for i in todo.project_items("Privat")] == ["Eins"] and Task.objects.filter(title="Eins").count() == 1
-
-
 def test_health_reports_version(client, db):
     from django.conf import settings
     r = client.get("/api/health").json()
@@ -3237,3 +2821,54 @@ def test_synced_titles_are_not_searchable_through_the_map(admin, db):
     lc.put(f"/api/pages/{m}/content", {"content": c, "base_version": 2}, format="json")
     assert [h["id"] for h in lc.get("/api/search", {"q": "Eigenes"}).json()] == [m]
     assert m not in [h["id"] for h in lc.get("/api/search", {"q": "a2"}).json()]  # the page a2 itself is found, not the map for its title
+
+
+def test_tasks_migration_strips_the_flag_and_is_irreversible(db):
+    import importlib
+    from django.apps import apps
+    from django.apps import apps as real
+    from django.db.migrations.operations.special import RunPython
+    from .models import Team
+    mig = importlib.import_module("core.migrations.0039_remove_tasks_todoist_irreversible")
+    t = Team.objects.create(name="Alt", disabled_features=["tasks", "export"])
+    mig.strip_tasks_flag(apps, None)
+    t.refresh_from_db()
+    assert t.disabled_features == ["export"]
+    assert not any(m.__name__ in ("Task", "TaskSection", "TaskEvent", "TodoistLink", "TodoistItem") for m in real.get_app_config("core").get_models())
+    op = [o for o in mig.Migration.operations if isinstance(o, RunPython)][0]
+    assert op.reversible is False
+
+
+# --- 1.0.0: links to content grant nothing, the API answers the same for "no right" and "does not exist" ---------------
+
+def test_direct_link_needs_the_usual_rights_and_reveals_nothing(admin, db):
+    import uuid as _uuid
+    lead, lc = _member("lea")
+    team = _team(admin, "Netz", lead)
+    page = create(lc, "page", "Geheimer Titel", team["area"])
+    outsider, oc = _plain("otto")
+    ghost = str(_uuid.uuid4())
+    # with the right: the object, as always
+    assert lc.get(f"/api/nodes/{page}").json()["title"] == "Geheimer Titel"
+    # without the right and for an id that does not exist: the very same answer, nothing about the object in it
+    no_right, missing = oc.get(f"/api/nodes/{page}"), oc.get(f"/api/nodes/{ghost}")
+    assert no_right.status_code == missing.status_code == 404
+    assert no_right.json() == missing.json()
+    assert b"Geheimer Titel" not in no_right.content and b"Netz" not in no_right.content and b"lea" not in no_right.content
+    # signed out: the API refuses, it does not hint at the object either
+    anon = APIClient()
+    a1, a2 = anon.get(f"/api/nodes/{page}"), anon.get(f"/api/nodes/{ghost}")
+    assert a1.status_code == a2.status_code and a1.content == a2.content
+
+
+def test_direct_link_to_another_users_private_area_is_closed_for_everybody_else(admin, db):
+    import uuid as _uuid
+    (ann, ac), (bob, bc) = _member("ann"), _member("bob")
+    private = ac.get("/api/auth/me").json()["nav"]["private"]
+    page = create(ac, "page", "Mein Entwurf", private)
+    assert ac.get(f"/api/nodes/{page}").status_code == 200
+    for who in (bc, admin):  # not even an admin reads somebody else's private area
+        r = who.get(f"/api/nodes/{page}")
+        assert r.status_code == 404 and r.json() == who.get(f"/api/nodes/{_uuid.uuid4()}").json()
+        assert b"Mein Entwurf" not in r.content
+    assert bc.get(f"/api/nodes/{private}").status_code == 404

@@ -1,6 +1,5 @@
 import { KeyboardEvent, useEffect, useRef, useState } from "react";
 import { Me, Theme } from "./api";
-import { Integrations } from "./Integrations";
 import { adminAllowed } from "./Admin";
 import { PasswordDialog } from "./Password";
 import { tr, getLang, LANGS, Lang } from "./i18n";
@@ -65,7 +64,6 @@ interface Props {
 /** Round avatar with initials; opens the account menu (WAI-ARIA menu button: arrows, Home/End, Esc). */
 export function ProfileMenu({ me, theme, onTheme, onLang, onView, onLogout, onMe }: Props) {
   const [open, setOpen] = useState(false);
-  const [integrations, setIntegrations] = useState(false);
   const [password, setPassword] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
@@ -122,16 +120,12 @@ export function ProfileMenu({ me, theme, onTheme, onLang, onView, onLogout, onMe
           <ViewSwitch view={me.wiki_view ?? "tree"} onView={onView} role="menuitemradio" />
           <hr />
           <button role="menuitem" tabIndex={-1} onClick={() => { close(false); setPassword(true); }}>{tr("Passwort ändern")}</button>
-          {me.todoist && me.features?.includes("tasks") && (
-            <button role="menuitem" tabIndex={-1} onClick={() => { close(false); setIntegrations(true); }}>{tr("Integrationen")}</button>
-          )}
           {adminAllowed(me) && link("/verwaltung", tr("Verwaltung"))}
           <hr />
           <button role="menuitem" tabIndex={-1} onClick={() => { close(false); onLogout(); }}>{tr("Abmelden")}</button>
         </div>
       )}
       {password && <PasswordDialog onClose={() => { setPassword(false); button.current?.focus(); }} onDone={(m) => onMe?.(m)} />}
-      {integrations && <Integrations onClose={() => { setIntegrations(false); button.current?.focus(); }} />}
     </div>
   );
 }

@@ -11,10 +11,6 @@ WIKI_HOST = os.environ.get("WIKI_HOST", "localhost")
 WIKI_ALIASES = os.environ.get("WIKI_ALIASES", "").replace(",", " ").split()
 # Own host name of the logged-out help portal (/hilfe), e.g. hilfe.example.org; only /hilfe and /api/public are served there.
 PUBLIC_HOST = os.environ.get("PUBLIC_HOST", "").strip()
-# Todoist tokens are stored encrypted: INTEGRATION_KEY is an optional Fernet key, otherwise one is derived from SECRET_KEY.
-INTEGRATION_KEY = os.environ.get("INTEGRATION_KEY", "").strip()
-# Address of Findus in links that leave it (e.g. from a Todoist task back to the Findus task).
-FINDUS_URL = os.environ.get("FINDUS_URL", "").strip().rstrip("/") or f"https://{(os.environ.get('WIKI_ALIASES', '').replace(',', ' ').split() or [os.environ.get('WIKI_HOST', 'localhost')])[0]}"
 WIKI_HOSTS = [WIKI_HOST, *WIKI_ALIASES, *([PUBLIC_HOST] if PUBLIC_HOST else [])]
 # "web" is the compose service name OnlyOffice uses for internal callbacks.
 ALLOWED_HOSTS = [*WIKI_HOSTS, "web", "localhost"]

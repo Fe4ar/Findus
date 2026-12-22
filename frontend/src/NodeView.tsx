@@ -11,6 +11,8 @@ import { FileView, uploadFile } from "./FileView";
 import { isOffice } from "./OnlyOffice";
 import { DocEmbed } from "./DocEmbed";
 import { Explorer } from "./Explorer";
+import { PropsButton } from "./NodeProps";
+import { CopyLink, NoAccess } from "./CopyLink";
 import { DrawioView, EMPTY_DRAWIO } from "./Drawio";
 import { ask, confirmDialog, notify } from "./Dialog";
 import { tr } from "./i18n";
@@ -24,20 +26,23 @@ interface Props {
   explorer?: boolean; // classic wiki view: folders and areas show as the explorer
   onTree?: () => void;
   canExport?: boolean;
+  onHome?: () => void; // "Zur Übersicht" on the no-access page
   incoming?: "team" | "user"; // classic view: top of a team area / the private area also lists what was shared with the team / the user
 }
 
-export function NodeView({ id, onSelect, onChanged, explorer, onTree, canExport, incoming }: Props) {
+export function NodeView({ id, onSelect, onChanged, explorer, onTree, canExport, incoming, onHome }: Props) {
   const [node, setNode] = useState<NodeDetail | null>(null);
   const [error, setError] = useState("");
+  const [denied, setDenied] = useState(false); // 403 and 404 look the same: nothing may reveal whether the object exists
   const [tab, setTab] = useState<"content" | "history">("content");
 
   useEffect(() => {
     api<NodeDetail>(`/api/nodes/${id}`)
       .then((n) => { setNode(n); if (n.kind === "page") api(`/api/nodes/${id}/view`, { method: "POST" }).catch(() => {}); })
-      .catch((e) => setError(e instanceof ApiError && e.status === 404 ? tr("Eintrag nicht gefunden.") : tr("Laden fehlgeschlagen.")));
+      .catch((e) => { setDenied(e instanceof ApiError && (e.status === 403 || e.status === 404)); setError(tr("Laden fehlgeschlagen.")); });
   }, [id]);
 
+  if (denied) return <NoAccess onHome={onHome ?? (() => { location.href = "/"; })} />;
   if (error) return <p className="error">{error}</p>;
   if (!node) return <p className="muted">{tr("Lade …")}</p>;
 
@@ -45,6 +50,8 @@ export function NodeView({ id, onSelect, onChanged, explorer, onTree, canExport,
     setNode(n);
     onChanged();
   };
+  // Pages, files and maps show their info box (created / last changed) only in the "Versionen" tab; "Inhalt" gets the full width.
+  const soloContent = (node.kind === "page" || node.kind === "file" || node.kind === "map") && tab === "content";
 
   return (
     <article className={`node${explorer && node.space === "wiki" && (node.kind === "folder" || node.kind === "area") ? " explorer-mode" : ""}${node.kind === "file" && isOffice(node.versions?.[0]?.original_name.toLowerCase() ?? "") ? " wide-doc" : ""}`}>
@@ -57,7 +64,7 @@ export function NodeView({ id, onSelect, onChanged, explorer, onTree, canExport,
         ))}
         <span aria-current="page">{node.title}</span>
       </nav>
-      <div className="node-grid">
+      <div className={`node-grid${soloContent ? " solo" : ""}`}>
         <div className="node-main">
           {(node.kind === "page" || node.kind === "file" || node.kind === "map") && (
             <div className="tabs" role="tablist">
@@ -79,7 +86,7 @@ export function NodeView({ id, onSelect, onChanged, explorer, onTree, canExport,
             <Container node={node} onSelect={onSelect} onChanged={onChanged} />
           )}
         </div>
-        <Meta node={node} onSaved={update} />
+        {!soloContent && <Meta node={node} onSaved={update} />}
       </div>
     </article>
   );
@@ -109,6 +116,7 @@ function Container({ node, onSelect, onChanged }: { node: NodeDetail; onSelect: 
   return (
     <section>
       <h1>{node.title}</h1>
+      <div className="actions"><CopyLink id={node.id} /></div>
       {node.permissions.write && (
         <div className="actions">
           <button onClick={() => create("folder")}>{tr("+ Ordner")}</button>
@@ -245,6 +253,8 @@ function Page({ node, onSaved }: { node: NodeDetail; onSaved: (n: NodeDetail) =>
               <a href={`/api/nodes/${node.id}/export?type=md`} download>{tr("Markdown (ZIP)")}</a>
             </span>
           )}
+          {!editing && <CopyLink id={node.id} />}
+          {!editing && <PropsButton node={node} onSaved={onSaved} />}
           {!editing && node.permissions.write && <button className="primary" onClick={() => setEditing(true)}>{tr("Bearbeiten")}</button>}
         </div>
       </header>
