@@ -2,6 +2,7 @@
 
 Only nodes the user may read are included (permissions.can), deleted ones never.
 """
+import html
 import io
 import json
 import re
@@ -83,14 +84,15 @@ def markdown_zip(user, items):
 
                 def drawio(m):
                     f = readable_file(user, m.group(1))
-                    return f'<p><a href="{up}{add_media(f.file_versions.first())}">Schaubild: {f.title}</a></p>' if f else ""
+                    # the title here is HTML fed into markdownify, not the final Markdown text: escape it the same way
+                    return f'<p><a href="{up}{add_media(f.file_versions.first())}">Schaubild: {html.escape(f.title)}</a></p>' if f else ""
 
                 def image(m):
                     fv = readable_version(user, m.group(1))
                     return up + add_media(fv) if fv else m.group(0)
 
-                html = MEDIA_RE.sub(image, DRAWIO_RE.sub(drawio, page_html(node)))
-                body = markdownify(html, heading_style="ATX", bullets="-").strip()
+                page_body_html = MEDIA_RE.sub(image, DRAWIO_RE.sub(drawio, page_html(node)))
+                body = markdownify(page_body_html, heading_style="ATX", bullets="-").strip()
                 z.writestr(f"{folder}/{safe(node.title)}.md".lstrip("/"), f"# {node.title}\n\n{body}\n")
     return buf.getvalue()
 
@@ -99,11 +101,14 @@ def export_html(user, items):
     """One HTML document for OnlyOffice; images are fetched by OnlyOffice over the compose network."""
     parts = []
     for i, (path, node) in enumerate(items):
-        crumbs = " / ".join(path)
+        # node.title, drawio/attachment titles and the breadcrumb are all user-chosen text: escape before putting them in HTML
+        # (the converted document is what a reader sees as "the export", not a sandboxed preview — raw markup must not survive).
+        title = html.escape(node.title)
+        crumbs = html.escape(" / ".join(path))
         if node.kind == Node.PAGE:
             def drawio(m):
                 f = readable_file(user, m.group(1))
-                return f"<p><em>Schaubild „{f.title}“ – in Findus ansehen.</em></p>" if f else ""
+                return f"<p><em>Schaubild „{html.escape(f.title)}“ – in Findus ansehen.</em></p>" if f else ""
 
             def image(m):
                 fv = readable_version(user, m.group(1))
@@ -111,13 +116,13 @@ def export_html(user, items):
                     return m.group(0)
                 return f"{WEB_INTERNAL}/internal/oo-download/{signing.dumps({'fv': str(fv.id)}, salt='oo-download')}"
 
-            html = MEDIA_RE.sub(image, DRAWIO_RE.sub(drawio, page_html(node)))
+            body_html = MEDIA_RE.sub(image, DRAWIO_RE.sub(drawio, page_html(node)))
             brk = ' style="page-break-before: always"' if i else ""
-            parts.append(f"<h1{brk}>{node.title}</h1>" + (f"<p><small>{crumbs}</small></p>" if crumbs else "") + html)
+            parts.append(f"<h1{brk}>{title}</h1>" + (f"<p><small>{crumbs}</small></p>" if crumbs else "") + body_html)
         elif node.kind == Node.FILE:
-            parts.append(f"<p>Anhang: {node.title}" + (f" <small>({crumbs})</small>" if crumbs else "") + "</p>")
+            parts.append(f"<p>Anhang: {title}" + (f" <small>({crumbs})</small>" if crumbs else "") + "</p>")
         elif i == 0:
-            parts.append(f"<h1>{node.title}</h1><p><small>Export vom {timezone.localtime():%d.%m.%Y %H:%M}</small></p>")
+            parts.append(f"<h1>{title}</h1><p><small>Export vom {timezone.localtime():%d.%m.%Y %H:%M}</small></p>")
     style = "body{font-family:Arial,sans-serif;font-size:11pt} img{max-width:100%} table{border-collapse:collapse} td,th{border:1px solid #999;padding:3px}"
     return f'<!doctype html><html><head><meta charset="utf-8"><style>{style}</style></head><body>{"".join(parts)}</body></html>'
 

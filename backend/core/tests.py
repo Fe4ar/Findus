@@ -367,6 +367,50 @@ def test_export_pdf_via_onlyoffice(client, monkeypatch, settings):
     assert client.get("/internal/export-html/forged").status_code == 404
 
 
+def test_pdf_export_escapes_the_page_title_1_0_1(client, monkeypatch):
+    """A title crafted to break out of the <h1> (e.g. "</h1><h2 style=...>…") must survive as inert text, not as markup."""
+    import io, json
+    from . import export
+    area = create(client, "area", "IT")
+    page = create(client, "page", '</h1><h2 style="color:red">INJECTED</h2><img src=x onerror=alert(1)>', area)
+    client.put(f"/api/pages/{page}/content", {"html": "<p>Hallo</p>", "base_version": 1}, format="json")
+    captured = {}
+
+    def fake_urlopen(req, timeout):
+        if hasattr(req, "data"):
+            body = json.loads(req.data)
+            token = body["url"].rsplit("/", 1)[1]
+            captured["html"] = client.get(f"/internal/export-html/{token}").getvalue().decode()
+            return io.BytesIO(json.dumps({"endConvert": True, "fileUrl": "http://onlyoffice/cache/files/x/out.pdf"}).encode())
+        return io.BytesIO(b"%PDF-1.7 test")
+
+    monkeypatch.setattr(export.urllib.request, "urlopen", fake_urlopen)
+    r = client.get(f"/api/nodes/{page}/export?type=pdf")
+    assert r.status_code == 200
+    html = captured["html"]
+    # the raw tags must not appear as live markup: the sequences that would make them so are gone, escaped instead
+    assert "</h1><h2" not in html and "<img src=x onerror" not in html
+    assert "&lt;h2 style=&quot;color:red&quot;&gt;INJECTED&lt;/h2&gt;" in html
+    assert "&lt;img src=x onerror=alert(1)&gt;" in html
+
+
+def test_markdown_export_escapes_a_drawio_titled_for_html_injection_1_0_1(client):
+    """A drawio title crafted to break out of the <a> around it (e.g. '"></a><h1>…') must stay inline text, not
+    become a real markdown heading of its own once markdownify has parsed the intermediate HTML."""
+    import io, zipfile
+    area = create(client, "area", "IT")
+    plan = upload(client, area, '"><h1>HTML-BREAK-TEST', b"<mxfile/>", "application/xml")
+    page = create(client, "page", "Seite", area)
+    client.put(f"/api/pages/{page}/content",
+               {"html": f'<div data-drawio="{plan["id"]}"></div>', "base_version": 1}, format="json")
+    r = client.get(f"/api/nodes/{area}/export?type=md")
+    assert r.status_code == 200
+    z = zipfile.ZipFile(io.BytesIO(r.content))
+    md = z.read("IT/Seite.md").decode()
+    assert not any(line.startswith("# HTML-BREAK-TEST") for line in md.splitlines())  # never became a real heading
+    assert "HTML-BREAK-TEST" in md  # the title text itself still shows, just inert
+
+
 # --- Rechte, Gruppen, öffentlicher Bereich, Audit-Log ----------------------------------------------------------
 
 def _member(name, group=None):

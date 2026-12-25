@@ -2,6 +2,11 @@
 
 All notable changes, newest first. Format after [Keep a Changelog](https://keepachangelog.com), versions follow [SemVer](https://semver.org).
 
+## [1.0.1] - 2026-12-25
+
+### Security
+- Page titles and other metadata (drawio titles, breadcrumbs) are now escaped before they go into the PDF/HTML export, preventing HTML injection into the exported document
+
 ## [1.0.0] - 2026-12-23
 
 > **WARNING, irreversible: tasks and Todoist links are deleted.** Migration 0039 drops the whole task list (tasks, sections, task history) and every Todoist connection including the stored API tokens. It cannot be rolled back. **Take a backup before updating** (`scripts/backup.sh`). *Aufgaben und Todoist-Verknüpfungen werden gelöscht, vorher Backup; die Aufgaben in Todoist selbst bleiben unberührt.* The tasks in Todoist itself are not touched.
