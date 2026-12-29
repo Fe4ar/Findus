@@ -1495,6 +1495,80 @@ def test_search_exact_mode_whole_words_and_phrases_with_the_same_rights(admin, d
         assert lac.get("/api/search", {"q": q, "match": "exact"}).status_code == 200
 
 
+def test_full_search_page_filters_rights_and_pagination_1_1_0(admin, db):
+    """/api/search/full (the "/suche" page): type/date/author/tag/extension filters, sort, pagination over every match,
+    and the same per-node permission check as the quick search (no private content of another user ever appears)."""
+    la, lac = _member("lea")
+    a = _team(admin, "FullSuch Team", la)
+    folder = create(lac, "folder", "FullSuchWort Ordner", a["area"])
+
+    def page(c, title, parent, html, tags=()):
+        p = create(c, "page", title, parent)
+        assert c.put(f"/api/pages/{p}/content", {"html": html, "base_version": 1}, format="json").status_code == 200
+        if tags:
+            assert c.patch(f"/api/nodes/{p}", {"tags": list(tags)}, format="json").status_code == 200
+        return p
+
+    p1 = page(lac, "FullSuch Eins", folder, "<p>FullSuchWort hier</p>", tags=["infra"])
+    p2 = page(lac, "FullSuch Zwei", folder, "<p>FullSuchWort auch hier</p>", tags=["infra", "backup"])
+    fv = lac.post("/api/files", {"parent": folder, "file": SimpleUploadedFile("fullsuch-bericht.txt", b"FullSuchWort im Dateitext")},
+                  format="multipart")
+    assert fv.status_code == 201, fv.content
+    file_id = fv.json()["id"]
+
+    def full(c, **params):
+        params.setdefault("q", "FullSuchWort")
+        r = c.get("/api/search/full", params)
+        assert r.status_code == 200, r.content
+        return r.json()
+
+    # Folder, both pages and the file all match the plain word search.
+    r = full(lac)
+    assert r["total"] == 4 and {h["id"] for h in r["hits"]} == {str(folder), str(p1), str(p2), str(file_id)}
+    # Kind filter narrows to pages only (the folder and the file drop out).
+    r = full(lac, kind=["page"])
+    assert r["total"] == 2 and {h["title"] for h in r["hits"]} == {"FullSuch Eins", "FullSuch Zwei"}
+    # Tag filter: only the page tagged "backup".
+    r = full(lac, tag=["backup"])
+    assert r["total"] == 1 and r["hits"][0]["title"] == "FullSuch Zwei"
+    # Author filter: everything here was created by "lea".
+    assert full(lac, author="lea")["total"] == 4
+    assert full(lac, author="nichtda")["total"] == 0
+    # File extension filter only ever matches file nodes.
+    r = full(lac, ext="txt")
+    assert r["total"] == 1 and r["hits"][0]["kind"] == "file"
+    assert full(lac, ext="pdf")["total"] == 0
+    # Date filters: everything was created today, so a future "created_from" excludes it all, and a past one keeps it.
+    from datetime import date, timedelta
+    tomorrow = (date.today() + timedelta(days=1)).isoformat()
+    yesterday = (date.today() - timedelta(days=1)).isoformat()
+    assert full(lac, created_from=tomorrow)["total"] == 0
+    assert full(lac, created_from=yesterday)["total"] == 4
+    assert full(lac, created_to=yesterday)["total"] == 0
+    # Sort by title is stable and alphabetic among the pages.
+    r = full(lac, kind=["page"], sort="title")
+    assert [h["title"] for h in r["hits"]] == ["FullSuch Eins", "FullSuch Zwei"]
+    # Pagination: page_size=1 over the 4 matches covers everything exactly once, in a stable order.
+    seen = []
+    for page_no in range(4):
+        r = full(lac, page=page_no, page_size=1)
+        assert len(r["hits"]) == 1 and r["total"] == 4
+        seen.append(r["hits"][0]["id"])
+    assert len(set(seen)) == 4
+    assert full(lac, page=4, page_size=1)["hits"] == []
+
+    # Negative test: a private page of another user, even with the exact same search word, never appears for "lea" or an admin.
+    mb, mbc = _member("mia")
+    private = mbc.get("/api/auth/me").json()["nav"]["private"]
+    secret = page(mbc, "FullSuch Geheim", private, "<p>FullSuchWort streng privat</p>")
+    assert secret not in [h["id"] for h in full(lac)["hits"]]
+    assert "FullSuch Geheim" not in {h["title"] for h in full(lac)["hits"]}
+    assert "FullSuch Geheim" not in {h["title"] for h in full(admin)["hits"]}
+    assert full(lac, scope=["private"])["total"] == 0  # "lea" has no private area content matching the word
+    assert full(mbc, scope=["private"])["total"] == 1 and full(mbc, scope=["private"])["hits"][0]["title"] == "FullSuch Geheim"
+    assert APIClient().get("/api/search/full", {"q": "FullSuchWort"}).json()["hits"] == []  # anonymous: nothing at all
+
+
 # --- v0.8: start admin, own password, teams without members -----------------------------------------------------
 
 def test_start_admin_created_once_and_must_change_the_password(db):

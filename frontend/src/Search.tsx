@@ -29,18 +29,21 @@ function Title({ text, q, exact }: { text: string; q: string; exact: boolean }) 
   return <>{text.split(re).map((part, i) => (i % 2 ? <mark key={i}>{part}</mark> : part))}</>;
 }
 
-export function Search({ onSelect, onOpenTab, teams = [], hasPrivate = false }: { onSelect: (id: string) => void; onOpenTab?: (path: string) => void; teams?: { id: number; name: string }[]; hasPrivate?: boolean }) {
+export function Search({ onSelect, onOpenTab, onFullSearch, teams = [], hasPrivate = false }: { onSelect: (id: string) => void; onOpenTab?: (path: string) => void; onFullSearch?: (q: string) => void; teams?: { id: number; name: string }[]; hasPrivate?: boolean }) {
   const [q, setQ] = useState("");
   const [scopes, setScopes] = useState<string[]>([]); // empty = Alles
   const [exact, setExact] = useState(false); // "Enthält" (stems, prefixes) or "Exakt" (whole words, "phrases")
   const [hits, setHits] = useState<Hit[] | null>(null);
   const [active, setActive] = useState(0);
+  // Arrow keys mean the user is picking a highlighted hit; a bare Enter (never navigated) instead opens the full search page.
+  const navigated = useRef(false);
   const box = useRef<HTMLDivElement>(null);
 
   const url = `/api/search?q=${encodeURIComponent(q)}${scopes.map((x) => `&scope=${encodeURIComponent(x)}`).join("")}${exact ? "&match=exact" : ""}`;
   useEffect(() => {
     if (!q.trim()) return setHits(null);
     let stale = false;
+    navigated.current = false;
     const t = setTimeout(() => {
       api<Hit[]>(url).then((h) => {
         if (!stale) { setHits(h); setActive(0); }
@@ -64,6 +67,7 @@ export function Search({ onSelect, onOpenTab, teams = [], hasPrivate = false }: 
     if (newTab && onOpenTab) onOpenTab(path);
     else onSelect(h.id);
   };
+  const full = () => { if (!q.trim() || !onFullSearch) return; setHits(null); onFullSearch(q.trim()); };
 
   return (
     <div className="search" ref={box}>
@@ -74,10 +78,12 @@ export function Search({ onSelect, onOpenTab, teams = [], hasPrivate = false }: 
         onFocus={() => q.trim() && api<Hit[]>(url).then(setHits)}
         onKeyDown={(e) => {
           if (e.key === "Escape") setHits(null);
-          if (!hits?.length) return;
-          if (e.key === "ArrowDown") { e.preventDefault(); setActive((a) => (a + 1) % hits.length); }
-          if (e.key === "ArrowUp") { e.preventDefault(); setActive((a) => (a - 1 + hits.length) % hits.length); }
-          if (e.key === "Enter") go(hits[active], e.ctrlKey || e.metaKey);
+          if (e.key === "ArrowDown" && hits?.length) { e.preventDefault(); navigated.current = true; setActive((a) => (a + 1) % hits.length); }
+          if (e.key === "ArrowUp" && hits?.length) { e.preventDefault(); navigated.current = true; setActive((a) => (a - 1 + hits.length) % hits.length); }
+          if (e.key === "Enter") {
+            if (hits?.length && navigated.current) go(hits[active], e.ctrlKey || e.metaKey);
+            else full();
+          }
         }} />
       {hits && (
         <div className="search-pop">
@@ -110,6 +116,11 @@ export function Search({ onSelect, onOpenTab, teams = [], hasPrivate = false }: 
               </Fragment>
             ))}
           </ul>
+          {onFullSearch && q.trim() && (
+            <button type="button" className="search-show-all" onMouseDown={(e) => e.preventDefault()} onClick={full}>
+              {tr("Alle Ergebnisse anzeigen")}
+            </button>
+          )}
         </div>
       )}
     </div>

@@ -214,3 +214,99 @@ def run(user, text, faq_only=False, scopes=(), exact=False):
         if len(hits) == 30:
             break
     return hits
+
+
+# ---- full search page (/suche): same corpus and visibility rules as run(), with filters, sort and pagination ----
+
+MAX_FULL_POOL = 1000  # candidates read from the database before the Python-side permission/filter pass
+KIND_FILTERS = (Node.PAGE, Node.FOLDER, Node.MAP, Node.FILE)
+SORTS = {"date": ("-updated_at", "title"), "title": ("title",)}  # "relevance" (default) sorts by -rank, title
+
+
+@api_view(["GET"])
+@throttle_classes([ExpensiveThrottle])
+def search_full(request):
+    from datetime import date
+    q = request.query_params
+
+    def as_date(key):
+        try:
+            return date.fromisoformat(q.get(key)) if q.get(key) else None
+        except ValueError:
+            return None
+
+    def as_int(key, default, lo, hi):
+        try:
+            return min(hi, max(lo, int(q.get(key, default))))
+        except (TypeError, ValueError):
+            return default
+
+    result = run_full(
+        request.user, q.get("q", ""), scopes=q.getlist("scope"), exact=q.get("match") == "exact",
+        kinds=[k for k in q.getlist("kind") if k in KIND_FILTERS],
+        created_from=as_date("created_from"), created_to=as_date("created_to"),
+        updated_from=as_date("updated_from"), updated_to=as_date("updated_to"),
+        author=(q.get("author") or "").strip(), tags=[t.strip() for t in q.getlist("tag") if t.strip()][:20],
+        ext=(q.get("ext") or "").strip().lstrip("."), sort=q.get("sort") if q.get("sort") in SORTS else "relevance",
+        page=as_int("page", 0, 0, 10_000), page_size=as_int("page_size", 20, 1, 50),
+    )
+    return Response(result)
+
+
+def run_full(user, text, scopes=(), exact=False, kinds=(), created_from=None, created_to=None, updated_from=None,
+             updated_to=None, author="", tags=(), ext="", sort="relevance", page=0, page_size=20):
+    """Like run(), but with filters (kind, dates, author, tags, file extension), a choice of sort order and pagination
+    over every match, not just the first 30. The candidate pool read from the database is capped (MAX_FULL_POOL) before
+    the same per-node visibility/scope check as the quick search; "has_more" only warns that the pool itself was
+    exhausted, so there may be further matches beyond what "total" counts."""
+    query = to_query(text)
+    if query is None:
+        return {"hits": [], "total": 0, "has_more": False}
+    pats = exact_patterns(text) if exact else []
+    scope = _Scopes(user, [str(v) for v in scopes])
+    qs = Node.objects.filter(deleted_at=None, search_vector=query)
+    if kinds:
+        qs = qs.filter(kind__in=kinds)
+    if created_from:
+        qs = qs.filter(created_at__date__gte=created_from)
+    if created_to:
+        qs = qs.filter(created_at__date__lte=created_to)
+    if updated_from:
+        qs = qs.filter(updated_at__date__gte=updated_from)
+    if updated_to:
+        qs = qs.filter(updated_at__date__lte=updated_to)
+    if author:
+        qs = qs.filter(created_by__username__iexact=author)
+    if tags:
+        qs = qs.filter(tags__overlap=list(tags))
+    qs = qs.annotate(rank=SearchRank(F("search_vector"), query),
+                     snippet=SearchHeadline("search_text", query, config="german", start_sel=HIT_START,
+                                            stop_sel=HIT_STOP, max_words=30, min_words=12, max_fragments=2,
+                                            fragment_delimiter=" … "))
+    qs = qs.select_related("parent", "created_by").order_by(*SORTS.get(sort, ("-rank", "title")))[:MAX_FULL_POOL]
+
+    matches = []
+    for n in qs:
+        if not _visible(user, n):
+            continue
+        chain = [*n.ancestors(), n]
+        if not scope.allows(chain):
+            continue
+        if exact and not all(p.search(n.title) or p.search(n.search_text or "") for p in pats):
+            continue
+        if ext and (n.kind != Node.FILE or not n.title.lower().endswith(f".{ext.lower()}")):
+            continue
+        kind, team = scope.bucket(chain[0])
+        mine_private = kind == "private" and chain[0].owner_id == getattr(user, "pk", None)
+        matches.append({
+            "id": n.id, "kind": n.kind, "title": n.title,
+            "path": " / ".join(a.title for a in n.ancestors()),
+            "group": "Privat" if mine_private else (f"Freigegeben von {(chain[0].owner.get_full_name() or chain[0].owner.get_username())}" if kind == "private" else chain[0].title),
+            "bucket": kind, "team": team.pk if team else None,
+            "snippet": (exact_snippet(n.search_text, pats) if exact else n.snippet) if n.search_text else "",
+            "created_at": n.created_at, "updated_at": n.updated_at,
+            "author": n.created_by.get_username() if n.created_by else "", "tags": list(n.tags or []),
+        })
+    total = len(matches)
+    start = page * page_size
+    return {"hits": matches[start:start + page_size], "total": total, "has_more": total == MAX_FULL_POOL}

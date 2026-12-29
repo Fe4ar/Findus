@@ -9,6 +9,8 @@ import { Dashboard, Recent } from "./Dashboard";
 import { Admin, AdminNav } from "./Admin";
 import { Faq } from "./Faq";
 import { Search } from "./Search";
+import { SearchPage } from "./SearchPage";
+import { Icon } from "./Icons";
 import {
   currentPath, DocTab, loadTabs, MAX_TABS, newTabId, nodeIdOf, pinnedFirst, saveTabs, TabBar, TabContext, TabState, wantsNewTab,
 } from "./Tabs";
@@ -60,13 +62,14 @@ function sectionOf(path: string, nodeTab: Tab | undefined): Tab {
   if (p.startsWith("/wiki")) return "wiki";
   if (p.startsWith("/anwender")) return "faq";
   if (p.startsWith("/verwaltung")) return "admin";
+  if (p.startsWith("/suche")) return "search";
   const ext = extensions.find((e) => p.startsWith(e.path));
   if (ext) return ext.id;
   return "overview";
 }
 
 // Paths a Ctrl/middle click may open as an in-app tab; everything else (downloads, admin, editors) stays native.
-const TAB_PATH = /^\/(?:$|n\/|wiki|verwaltung|anwender)/;
+const TAB_PATH = /^\/(?:$|n\/|wiki|verwaltung|anwender|suche)/;
 
 // The running version (from /api/health, the same source as VERSION), shown next to the logo for everybody.
 let versionPromise: Promise<string> | null = null;
@@ -428,11 +431,20 @@ function App() {
   const shown = (t: DocTab) => t.id === state.active || t.id === split;
 
   return (
-    <div className={`${section === "overview" || (treeSection && !showTree) ? "layout full" : "layout"}${anon || section === "overview" ? "" : " with-tabs"}`} style={{ "--side-w": `${sideW}px` } as CSSProperties}>
+    <div className={`${section === "overview" || section === "search" || (treeSection && !showTree) ? "layout full" : "layout"}${anon || section === "overview" ? "" : " with-tabs"}`} style={{ "--side-w": `${sideW}px` } as CSSProperties}>
       <header className="topbar">
         <a href="/" className="brand" onClick={(e) => { e.preventDefault(); go("/"); }}><img src="/findus.svg" alt="" className="logo" />{tr("Findus")}{appVersion && <small className="brand-version" title={tr("Version")}>v{appVersion}</small>}</a>
+        {!anon && (
+          <a href="/suche" className="topbar-search-icon" title={tr("Suche")} aria-label={tr("Suche")}
+            onClick={(e) => { if (wantsNewTab(e)) return; e.preventDefault(); go("/suche"); }}
+            onAuxClick={(e) => { if (wantsNewTab(e)) { e.preventDefault(); openTab("/suche"); } }}>
+            <Icon name="search" />
+          </a>
+        )}
         <TabNav tabs={tabs} section={section} go={go} />
-        <Search onSelect={(id) => go(`/n/${id}`)} onOpenTab={anon ? undefined : (path) => openTab(path)} teams={me.nav?.teams ?? []} hasPrivate={!!me.nav?.private} />
+        <Search onSelect={(id) => go(`/n/${id}`)} onOpenTab={anon ? undefined : (path) => openTab(path)}
+          onFullSearch={anon ? undefined : (query) => go(`/suche?q=${encodeURIComponent(query)}`)}
+          teams={me.nav?.teams ?? []} hasPrivate={!!me.nav?.private} />
         <ProfileMenu me={me} theme={theme} onTheme={chooseTheme} onLang={chooseLang} onView={chooseView} onMe={applyMe}
           onLogout={async () => { await api("/api/auth/logout", { method: "POST" }); setMe({ authenticated: false }); }} />
       </header>
@@ -483,6 +495,7 @@ function View({ path, anon, me, go, changed, onTree }: { path: string; anon: boo
   const ext = extensions.find((e) => p.startsWith(e.path));
   if (ext && !anon && ext.show(me)) return <>{ext.render()}</>;
   if (p.startsWith("/n/") && id) return <NodeView key={id} id={id} onSelect={(nid) => go(nid ? `/n/${nid}` : "/wiki")} onHome={() => go("/")} onChanged={changed} explorer={explorer} onTree={onTree} canExport={!!me.can_download} incoming={id === me.nav?.private ? "user" : me.nav?.teams.some((t) => t.area === id) ? "team" : undefined} />;
+  if (p.startsWith("/suche") && !anon) return <SearchPage path={path} onSelect={(nid) => go(`/n/${nid}`)} teams={me.nav?.teams ?? []} hasPrivate={!!me.nav?.private} />;
   if (p.startsWith("/anwender")) return <Faq onSelect={(nid) => go(`/n/${nid}`)} />;
   if (p.startsWith("/wiki") && explorer) return <Explorer node={null} onSelect={(nid) => go(nid ? `/n/${nid}` : "/wiki")} onChanged={changed} onTree={onTree} canExport={!!me.can_download} />;
   if (p.startsWith("/wiki")) {

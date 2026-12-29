@@ -1,6 +1,6 @@
 # Findus
 
-[![Version](https://img.shields.io/badge/version-1.0.1-orange)](https://github.com/Fe4ar/Findus/releases/latest)
+[![Version](https://img.shields.io/badge/version-1.1.0-orange)](https://github.com/Fe4ar/Findus/releases/latest)
 [![License](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
 
 **English** · [Deutsch](#deutsch)
@@ -12,7 +12,7 @@ with Docker; nothing calls external services.
 
 > **Status:** private preview. Try the [demo](#demo) (static, fictional data, no backend).
 
-## Current version: <!--v-->1.0.1<!--/v--> · [Changelog](CHANGELOG.md)
+## Current version: <!--v-->1.1.0<!--/v--> · [Changelog](CHANGELOG.md)
 
 The latest stable release is shown in the badge above and on the [Releases](https://github.com/Fe4ar/Findus/releases) page;
 every release lists what changed in the [Changelog](CHANGELOG.md).
@@ -27,7 +27,7 @@ every release lists what changed in the [Changelog](CHANGELOG.md).
 - Pages mix own text and embedded files: a document shows as a collapsed block and opens editable right on the page; screenshots can be pasted or dropped into the editor
 - Files with versions; Office files open and save in Collabora Online (optional) or OnlyOffice, `.drawio` files in a self-hosted draw.io
 - Import and export of whole folders (Markdown ZIP with attachments)
-- Full-text search (PostgreSQL, German stemming) over pages and documents, all words required, filters (private, teams) and an exact mode; export of pages and folders as PDF or Markdown
+- Full-text search (PostgreSQL, German stemming) over pages and documents, all words required, filters (private, teams) and an exact mode; a quick search in the top bar plus a full search page (`/suche`) with type/area/date/author/tag/file-type filters, sorting and pagination over every match; export of pages and folders as PDF or Markdown
 
 ![Wiki page](docs/screenshots/wiki-seite-dunkel.png)
 
@@ -121,7 +121,7 @@ Wiki-Seiten, Dateien mit Versionen, Office-Dokumente im Browser (OnlyOffice), Sc
 mit Links, Teams mit eigenen Wissensbereichen und Rechten sowie ein öffentliches FAQ für Anwender.
 Alles läuft auf dem eigenen Server, ohne externe Dienste.
 
-**Aktuelle Version: <!--v-->1.0.1<!--/v-->** – was neu ist, steht im [Changelog](CHANGELOG.md) und bei den [Releases](https://github.com/Fe4ar/Findus/releases).
+**Aktuelle Version: <!--v-->1.1.0<!--/v-->** – was neu ist, steht im [Changelog](CHANGELOG.md) und bei den [Releases](https://github.com/Fe4ar/Findus/releases).
 Die Bilder oben zeigen eine Testinstanz mit erfundenen Daten, hier im dunklen Design; das helle Design gibt es zusätzlich.
 
 **Schnellstart:** `.env.example` nach `.env` kopieren und Secrets setzen, `docker compose up -d --build`,

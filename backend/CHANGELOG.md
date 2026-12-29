@@ -2,6 +2,11 @@
 
 All notable changes, newest first. Format after [Keep a Changelog](https://keepachangelog.com), versions follow [SemVer](https://semver.org).
 
+## [1.1.0] - 2026-12-29
+
+### Added
+- A full search page (`/suche`), opened via the magnifier icon in the top bar next to "Übersicht", or from the quick search by pressing Enter without navigating to a hit, or via "Alle Ergebnisse anzeigen". Shows every match (not just the quick search's top 30) with filters for type, area/team, creation/change date, creator, tags and file type, and a choice of sort order (relevance, date, title), paginated. Respects the same read permissions as the quick search; private content of other users never appears.
+
 ## [1.0.1] - 2026-12-25
 
 ### Security

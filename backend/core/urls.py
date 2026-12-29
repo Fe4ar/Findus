@@ -13,6 +13,7 @@ urlpatterns = [
     path("api/services", services.services),
     path("api/nodes/<uuid:node_id>/export", export.export_node),
     path("api/search", search.search),
+    path("api/search/full", search.search_full),
     path("api/nodes/<uuid:node_id>/view", stats.record_view),
     path("api/stats", stats.stats),
     path("api/faq", stats.faq),
